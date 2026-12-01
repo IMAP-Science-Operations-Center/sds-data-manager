@@ -473,6 +473,7 @@ def build_sds(
         construct_id="ReprocessingTools",
         api=api,
         code=lambda_code,
+        env=env,
         rds_security_group=rds_construct.rds_security_group,
         vpc=networking.vpc,
         layers=[db_lambda_layer, spice_lambda_layer],
