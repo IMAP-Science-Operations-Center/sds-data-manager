@@ -52,7 +52,7 @@ def strip_key(key: str):
     return "".join(key.split())
 
 
-def descriptor_exists(yaml_dir: Path, instrument, data_level, descriptor) -> bool:
+def node_exists(yaml_dir: Path, instrument, data_level, descriptor) -> bool:
     """Check if a descriptor exists in the dependency config file."""
     yaml_file = yaml_dir / "dependencies" / f"imap_{instrument}_dependencies.yaml"
     if not yaml_file.exists():
@@ -117,9 +117,9 @@ def lambda_handler(event, context):
             "body": json.dumps({"message": error}),
         }
     if descriptor:
-        # Validate that the descriptor exists in the YAML file.
+        # Validate that the DependencyNode exists in the YAML file.
         dependency_yaml_dir = Path(os.environ["DEPENDENCY_DIR"])
-        exits = descriptor_exists(dependency_yaml_dir, instrument, descriptor)
+        exits = node_exists(dependency_yaml_dir, instrument, data_level, descriptor)
         if not exits:
             return {
                 "statusCode": 400,

@@ -97,17 +97,17 @@ def test_invalid_params():
     assert json.loads(response["body"])["message"] == "'l4' is not a valid data level."
 
 
-def test_descriptor_exists():
-    """Test that the descriptor_exists function works correctly."""
+def test_node_exists():
+    """Test that the node_exists function works correctly."""
     yaml_dir = Path("sds_data_manager/orchestration")
 
     # Test case #1: Check that a job with a known descriptor exists
-    exists = reprocessing_proxy.descriptor_exists(yaml_dir, "idex", "l1a", "all")
+    exists = reprocessing_proxy.node_exists(yaml_dir, "idex", "l1a", "all")
     assert exists
     # Test case #2: Check that an output with a known descriptor exists
-    exists = reprocessing_proxy.descriptor_exists(yaml_dir, "idex", "l1a", "sci-10days")
+    exists = reprocessing_proxy.node_exists(yaml_dir, "idex", "l1a", "sci-10days")
     assert exists
 
     # Test case #3: Check that a nonexistent combo returns false
-    exists = reprocessing_proxy.descriptor_exists(yaml_dir, "idex", "l1a", "fake-desc")
+    exists = reprocessing_proxy.node_exists(yaml_dir, "idex", "l1a", "fake-desc")
     assert not exists
