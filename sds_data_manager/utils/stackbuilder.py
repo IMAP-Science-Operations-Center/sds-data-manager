@@ -36,6 +36,7 @@ from sds_data_manager.constructs import (
     packet_downloader_lambda_construct,
     processing_construct,
     route53_hosted_zone,
+    science_monitoring_construct,
     sds_api_manager_construct,
     spice_monitoring_construct,
     website_hosting,
@@ -222,10 +223,8 @@ def build_sds(
         sns_topic=monitoring.sns_topic_notifications,
     )
 
-    # Set SPICE monitoring email based on environment
-    spice_alarm_email = (
-        "imap-sdc@lists.lasp.colorado.edu" if account_name == "prod" else ""
-    )
+    # Set monitoring email based on environment
+    alarm_email = "imap-sdc@lists.lasp.colorado.edu" if account_name == "prod" else ""
     spice_monitoring_construct.SpiceMonitoringConstruct(
         scope=sdc_stack,
         construct_id="SpiceMonitoringConstruct",
@@ -234,12 +233,24 @@ def build_sds(
         vpc=networking.vpc,
         rds_security_group=rds_construct.rds_security_group,
         layers=[db_lambda_layer, spice_lambda_layer],
-        alarm_email=spice_alarm_email,
+        alarm_email=alarm_email,
         ck_threshold_days=4,
         spin_threshold_days=4,
         sclk_threshold_days=4,
         repoint_threshold_days=4,
-        predicted_ephemeris_threshold_days=4,
+        # Predicted ephemeris arrives about every two weeks.
+        predicted_ephemeris_threshold_days=21,
+    )
+    tmp_monitoring_email = "luisa.coakley@lasp.colorado.edu"
+    science_monitoring_construct.ScienceMonitoringConstruct(
+        scope=sdc_stack,
+        construct_id="ScienceMonitoringConstruct",
+        code=lambda_code,
+        db_secret_name=db_secret_name,
+        vpc=networking.vpc,
+        rds_security_group=rds_construct.rds_security_group,
+        layers=[db_lambda_layer, spice_lambda_layer],
+        alarm_email=tmp_monitoring_email,  # TODO: replace with alarm_email
     )
 
     sds_api_manager_construct.SdsApiManager(
@@ -446,20 +457,15 @@ def build_sds(
         scope, "IalirtSsrStack", cross_region_references=True, env=env
     )
 
-    # EFS for the SPICE kernels used by SSR processing
-    ialirt_efs_construct.IAlirtEFSConstruct(
-        scope=ialirt_ssr_stack,
-        construct_id="IAlirtSsrEFSConstruct",
-        vpc=networking.vpc,
-        account_name=account_name,
-        volume_name="IALIRT-SSR-SPICE-EFS",
-        security_group_name="IAlirtSsrEFSSecurityGroup",
-    )
-
+    # SSR always reads prod data, since dev does not have the full history
+    # of L0, ancillary and SPICE files.
+    prod_domain_name = ialirt_ssr_stack.node.get_context("prod")["domain_name"]
     ialirt_ssr_construct.IalirtSsrConstruct(
         scope=ialirt_ssr_stack,
         construct_id="IalirtSsrConstruct",
         account_name=account_name,
+        vpc=networking.vpc,
+        data_access_url=f"https://api.{prod_domain_name}",
     )
 
     reprocessing_tools_construct = instrument_lambdas.ReprocessingTools(
@@ -511,9 +517,7 @@ def build_sds(
         "SECRET_NAME": db_secret_name,
         "ACCOUNT": env.account,
         "REGION": env.region,
-        "IMAP_DATA_ACCESS_URL": account_config.get(
-            "imap_data_access_url", "https://api.dev.imap-mission.com"
-        ),
+        "IMAP_DATA_ACCESS_URL": general_data_access_url,
         "SSM_API_KEY_PARAMETER": "/imap-sdc/batch-jobs/api-key",
         "REPROCESSING_SQS_URL": reprocessing_tools_construct.reprocessing_sqs_url,
         "DAGSTER_PG_HOST": dg_host_name,

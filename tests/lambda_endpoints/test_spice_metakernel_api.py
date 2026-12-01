@@ -35,7 +35,7 @@ def _irrelevant_data():
     return irrelevant_data
 
 
-def _insert_test_file(session, filename, intervals, upload_time=0):
+def _insert_test_file(session, filename, intervals, upload_time=0, ingestion_date=None):
     spice_object = imap_data_access.SPICEFilePath(filename)
     version = spice_object.spice_metadata["version"]
     metadata_params = {
@@ -47,7 +47,7 @@ def _insert_test_file(session, filename, intervals, upload_time=0):
         "file_intervals_j2000": intervals,
         "min_date_j2000": intervals[0][0],
         "max_date_j2000": intervals[-1][1],
-        "ingestion_date": datetime.now() + timedelta(upload_time),
+        "ingestion_date": ingestion_date or datetime.now() + timedelta(upload_time),
     } | _irrelevant_data()
     session.add(models.SPICEFiles(**metadata_params))
     session.commit()
@@ -62,35 +62,35 @@ def _insert_test_data(session):
     # This file should NOT be loaded, because there is a
     # a newer version of the file
     _insert_test_file(
-        session, "imap_1000_001_1000_100_001.ah.bc", [[1, 50], [55, 65], [75, 100]]
+        session, "imap_recon_20000101_20000410_v01.bsp", [[1, 50], [55, 65], [75, 100]]
     )
     # This file should be loaded, because it is a high
     # priority file covering a large time range
     _insert_test_file(
-        session, "imap_1000_001_1000_100_002.ah.bc", [[1, 50], [55, 65], [75, 100]]
+        session, "imap_recon_20000101_20000410_v02.bsp", [[1, 50], [55, 65], [75, 100]]
     )
     # This file should NOT be loaded in, it was uploaded too early
-    _insert_test_file(session, "imap_1000_001_1000_055_002.ap.bc", [[1, 55]])
+    _insert_test_file(session, "imap_pred_20000101_20000225_v02.bsp", [[1, 55]])
 
     # This file should NOT be loaded, because there is a
     # history file covering all of this data
-    _insert_test_file(session, "imap_1000_010_1000_020_002.ap.bc", [[10, 20]])
+    _insert_test_file(session, "imap_pred_20000110_20000120_v02.bsp", [[10, 20]])
 
     # This file should NOT be loaded, because there is a
     # history file covering all of this data
-    _insert_test_file(session, "imap_1000_090_1000_100_002.ap.bc", [[90, 100]])
+    _insert_test_file(session, "imap_pred_20000331_20000410_v02.bsp", [[90, 100]])
 
     # This file should be loaded in, because it was uploaded
     # more recently, so it has a higher priority.
     _insert_test_file(
-        session, "imap_1000_060_1000_070_003.ap.bc", [[60, 70]], upload_time=10
+        session, "imap_pred_20000301_20000311_v03.bsp", [[60, 70]], upload_time=10
     )
 
     # This file should be loaded, but only after the one directly above.
     # This contains data between 70-75 that needs filling in, but 65-70
-    # will be done by imap_1000_060_1000_070_003.ap.bc.
+    # will be done by imap_pred_20000301_20000311_v03.bsp.
     _insert_test_file(
-        session, "imap_1000_065_1000_090_003.ap.bc", [[65, 90]], upload_time=2
+        session, "imap_pred_20000306_20000331_v03.bsp", [[65, 90]], upload_time=2
     )
 
     # This file should NOT be loaded, because the file just
@@ -98,13 +98,13 @@ def _insert_test_data(session):
     # though this file was uploaded at a later date, version
     # always takes precidence.
     _insert_test_file(
-        session, "imap_1000_065_1000_090_001.ap.bc", [[65, 90]], upload_time=100
+        session, "imap_pred_20000306_20000331_v01.bsp", [[65, 90]], upload_time=100
     )
 
     # This file should be loaded, because there has been no
     # data for 50-55 so far.
     _insert_test_file(
-        session, "imap_1000_001_1000_300_003.ap.bc", [[1, 300]], upload_time=1
+        session, "imap_pred_20000101_20001027_v03.bsp", [[1, 300]], upload_time=1
     )
 
 
@@ -126,22 +126,22 @@ def test_metakernel(session):
     """
     This SPICE metakernel should have found the following files:
 
-    1) imap_1000_001_1000_100_002.ah.bc - the best file to load in, because
-        it is a history file with a large amount of coverage in the interval
+    1) imap_recon_20000101_20000410_v02.bsp - the best file to load in, because
+        it is a reconstructed file with a large amount of coverage in the interval
 
     There are now gaps between 50-55 and 65-75
 
-    2) imap_1000_060_1000_070_003.ap.bc - The next best file to load in.
+    2) imap_pred_20000301_20000311_v03.bsp - The next best file to load in.
         It was uploaded recently, and covers 65-70.
 
     There are now gaps between 50-55 and 70-75
 
-    3) imap_1000_065_1000_090_003.ap.bc - This file covers the 70-75 gap
+    3) imap_pred_20000306_20000331_v03.bsp - This file covers the 70-75 gap
         that remains.
 
     There are now gaps between 50-55
 
-    4) imap_1000_001_1000_300_003.ap.bc - This file covers everything
+    4) imap_pred_20000101_20001027_v03.bsp - This file covers everything
         in the time range, but it was uploaded very early in the mission,
         so it gets chose to plug in the remaining gaps in the time range
 
@@ -150,10 +150,10 @@ def test_metakernel(session):
 
     results = json.loads(result["body"])
     assert len(results) == 4
-    assert results[0] == "imap_1000_001_1000_300_003.ap.bc"
-    assert results[1] == "imap_1000_065_1000_090_003.ap.bc"
-    assert results[2] == "imap_1000_060_1000_070_003.ap.bc"
-    assert results[3] == "imap_1000_001_1000_100_002.ah.bc"
+    assert results[0] == "imap_pred_20000101_20001027_v03.bsp"
+    assert results[1] == "imap_pred_20000306_20000331_v03.bsp"
+    assert results[2] == "imap_pred_20000301_20000311_v03.bsp"
+    assert results[3] == "imap_recon_20000101_20000410_v02.bsp"
 
     """
     If someone focuses the metakernel on a more specific time range, it should go
@@ -173,7 +173,7 @@ def test_metakernel(session):
 
     results = json.loads(result["body"])
     assert len(results) == 1
-    assert results[0] == "imap_1000_001_1000_300_003.ap.bc"
+    assert results[0] == "imap_pred_20000101_20001027_v03.bsp"
 
     result = spice_metakernel_api.lambda_handler(
         {
@@ -189,7 +189,7 @@ def test_metakernel(session):
 
     results = json.loads(result["body"])
     assert len(results) == 1
-    assert results[0] == "imap_1000_001_1000_100_002.ah.bc"
+    assert results[0] == "imap_recon_20000101_20000410_v02.bsp"
 
     """
     Query the gap that two spice files individually cover
@@ -208,8 +208,8 @@ def test_metakernel(session):
 
     results = json.loads(result["body"])
     assert len(results) == 2
-    assert results[0] == "imap_1000_065_1000_090_003.ap.bc"
-    assert results[1] == "imap_1000_060_1000_070_003.ap.bc"
+    assert results[0] == "imap_pred_20000306_20000331_v03.bsp"
+    assert results[1] == "imap_pred_20000301_20000311_v03.bsp"
 
     """
     Metakernel generation tests
@@ -227,7 +227,124 @@ def test_metakernel(session):
     )
     assert response["statusCode"] == 200
     assert "KERNELS_TO_LOAD" in response["body"]
-    assert "imap_1000_065_1000_090_003.ap.bc" in response["body"]
+    assert "imap_pred_20000306_20000331_v03.bsp" in response["body"]
+
+
+# S3 records ingestion times in whole seconds, so files delivered in one batch
+# can share an ingestion time.
+BATCH_INGESTION_DATE = datetime(2025, 10, 16, 18, 32, 23)
+
+
+@pytest.mark.parametrize("reverse_order", [False, True])
+@pytest.mark.parametrize(
+    ("older", "newer", "expected"),
+    [
+        # Production: same ingestion time and end, so the later start (the newer
+        # orbit determination) wins, and the older file fills in before it.
+        (
+            ("imap_nom_od001_20250926_20280606_v02.bsp", [[0, 1000]]),
+            ("imap_nom_od003_20251001_20280606_v01.bsp", [[50, 1000]]),
+            [
+                "imap_nom_od001_20250926_20280606_v02.bsp",
+                "imap_nom_od003_20251001_20280606_v01.bsp",
+            ],
+        ),
+        (
+            ("imap_pred_od014_20251209_20260120_v01.bsp", [[0, 420]]),
+            ("imap_pred_od015_20251216_20260127_v01.bsp", [[70, 490]]),
+            [
+                "imap_pred_od014_20251209_20260120_v01.bsp",
+                "imap_pred_od015_20251216_20260127_v01.bsp",
+            ],
+        ),
+        # Same ingestion time and start, so the later end wins.
+        (
+            ("imap_recon_20250925_20251209_v01.bsp", [[0, 75]]),
+            ("imap_recon_20250925_20251216_v01.bsp", [[0, 82]]),
+            ["imap_recon_20250925_20251216_v01.bsp"],
+        ),
+    ],
+)
+def test_metakernel_batch_ties_prefer_later_coverage(
+    session, older, newer, expected, reverse_order
+):
+    """Coverage breaks ties between files with the same ingestion time."""
+    records = [older, newer][::-1] if reverse_order else [older, newer]
+    for filename, intervals in records:
+        _insert_test_file(
+            session, filename, intervals, ingestion_date=BATCH_INGESTION_DATE
+        )
+    file_type = imap_data_access.SPICEFilePath(newer[0]).spice_metadata["type"]
+
+    metakernel = metakernel_builder(0, newer[1][-1][1], file_types={file_type.upper()})
+    assert metakernel.return_spice_files_in_order(detailed=False) == [
+        f"spk/{name}" for name in expected
+    ]
+    assert not metakernel.contains_gaps()
+
+
+@pytest.mark.parametrize(
+    ("older", "newer", "expected"),
+    [
+        # Production: a reprocessed attitude kernel replaces an older one that
+        # ends a day later.
+        (
+            ("imap_2025_267_2025_358_002.ah.bc", [[0, 91]]),
+            ("imap_2025_267_2025_357_010.ah.bc", [[0, 90]]),
+            [
+                "ck/imap_2025_267_2025_358_002.ah.bc",
+                "ck/imap_2025_267_2025_357_010.ah.bc",
+            ],
+        ),
+        # Production: newer nominal ephemeris has no OD number in its name and
+        # ends earlier, but still replaces the older solution.
+        (
+            ("imap_nom_od003_20251001_20280606_v01.bsp", [[0, 1000]]),
+            ("imap_nom_20260930_20280605_v01.bsp", [[365, 999]]),
+            [
+                "spk/imap_nom_od003_20251001_20280606_v01.bsp",
+                "spk/imap_nom_20260930_20280605_v01.bsp",
+            ],
+        ),
+    ],
+)
+def test_metakernel_later_ingestion_beats_coverage(session, older, newer, expected):
+    """The latest ingested file wins, whatever its coverage or file name."""
+    _insert_test_file(session, *older, ingestion_date=BATCH_INGESTION_DATE)
+    _insert_test_file(
+        session, *newer, ingestion_date=BATCH_INGESTION_DATE + timedelta(seconds=1)
+    )
+    file_type = imap_data_access.SPICEFilePath(newer[0]).spice_metadata["type"]
+
+    metakernel = metakernel_builder(0, 1000, file_types={file_type.upper()})
+    assert metakernel.return_spice_files_in_order(detailed=False)[-2:] == expected
+
+
+def test_metakernel_ephemeris_subtype_priority(session):
+    """Reconstructed wins over predicted, which wins over nominal."""
+    reconstructed = "imap_recon_20250925_20251216_v01.bsp"
+    predicted = "imap_pred_od015_20251216_20260127_v01.bsp"
+    nominal = "imap_nom_20260930_20280605_v01.bsp"
+    # Lower-priority subtypes are ingested later, so subtype order must win.
+    _insert_test_file(session, reconstructed, [[0, 50]])
+    _insert_test_file(session, predicted, [[0, 100]], upload_time=1)
+    _insert_test_file(session, nominal, [[0, 1000]], upload_time=2)
+
+    metakernel = metakernel_builder(
+        0,
+        1000,
+        file_types={
+            "EPHEMERIS_RECONSTRUCTED",
+            "EPHEMERIS_PREDICTED",
+            "EPHEMERIS_NOMINAL",
+        },
+    )
+    # Files load lowest priority first, so the last one loaded wins in SPICE.
+    assert metakernel.return_spice_files_in_order(detailed=False) == [
+        f"spk/{nominal}",
+        f"spk/{predicted}",
+        f"spk/{reconstructed}",
+    ]
 
 
 def test_metakernel_gaps(session):
@@ -276,7 +393,7 @@ def test_metakernel_filtered_file_types(session):
                 "end_time": 100,
                 "spice_path": "",
                 "list_files": "True",
-                "file_types": "ephemeris_reconstructed",
+                "file_types": "attitude_history",
             }
         },
         None,
@@ -913,6 +1030,90 @@ def test_metakernel_spin_higher_version_different_ranges(
     # The _01 file, if used, has the lowest priority, so it is listed first
     if "imap_2025_360_2025_360_01.spin.csv" in expected:
         assert files[0] == "imap_2025_360_2025_360_01.spin.csv"
+
+
+# Each day is 100 s: day 357 is [0, 100], day 358 is [100, 200], and so on. The
+# _01 files are ingested first and the _10 files replace them.
+_SPIN_SPANS_V10 = [
+    ("imap_2025_358_2025_359_10.spin.csv", [[100, 300]]),
+    ("imap_2025_359_2025_360_10.spin.csv", [[200, 400]]),
+]
+# Single-day _01 files on the first and last day of the _10 span, with a
+# middle file sharing a boundary day with each
+_SPIN_V01_INSIDE = [
+    ("imap_2025_358_2025_358_01.spin.csv", [[100, 200]]),
+    ("imap_2025_358_2025_360_01.spin.csv", [[100, 400]]),
+    ("imap_2025_360_2025_360_01.spin.csv", [[300, 400]]),
+]
+# _01 files that reach past the _10 span on either side
+_SPIN_V01_OUTSIDE = [
+    ("imap_2025_357_2025_359_01.spin.csv", [[0, 300]]),
+    ("imap_2025_360_2025_362_01.spin.csv", [[300, 600]]),
+]
+
+
+@pytest.mark.parametrize(
+    ("v01_files", "window", "expected"),
+    [
+        # On the first day of the _10 span
+        (_SPIN_V01_INSIDE, (100, 140), ["imap_2025_358_2025_359_10.spin.csv"]),
+        # On the last day of the _10 span
+        (_SPIN_V01_INSIDE, (300, 340), ["imap_2025_359_2025_360_10.spin.csv"]),
+        # Across the whole _10 span
+        (
+            _SPIN_V01_INSIDE,
+            (100, 340),
+            [
+                "imap_2025_358_2025_359_10.spin.csv",
+                "imap_2025_359_2025_360_10.spin.csv",
+            ],
+        ),
+        # Inside the _10 span, where the best _10 file alone covers the window
+        (_SPIN_V01_OUTSIDE, (200, 240), ["imap_2025_359_2025_360_10.spin.csv"]),
+        (_SPIN_V01_OUTSIDE, (300, 340), ["imap_2025_359_2025_360_10.spin.csv"]),
+        # Across the whole _10 span: both _01 files are dropped
+        (
+            _SPIN_V01_OUTSIDE,
+            (100, 340),
+            [
+                "imap_2025_358_2025_359_10.spin.csv",
+                "imap_2025_359_2025_360_10.spin.csv",
+            ],
+        ),
+        # Reaching day 357, which only an _01 file covers: it is kept
+        (
+            _SPIN_V01_OUTSIDE,
+            (0, 140),
+            [
+                "imap_2025_357_2025_359_01.spin.csv",
+                "imap_2025_358_2025_359_10.spin.csv",
+            ],
+        ),
+        # Reaching day 361, which only an _01 file covers: it is kept
+        (
+            _SPIN_V01_OUTSIDE,
+            (300, 440),
+            [
+                "imap_2025_360_2025_362_01.spin.csv",
+                "imap_2025_359_2025_360_10.spin.csv",
+            ],
+        ),
+    ],
+)
+def test_metakernel_spin_window_within_newer_span(session, v01_files, window, expected):
+    """Replaced spin files are listed only where they cover part of the window.
+
+    The #1708 layout: _10 files cover days 358-360 and replace _01 files that
+    split the days differently.
+    """
+    for filename, intervals in v01_files:
+        _insert_test_file(session, filename, intervals)
+    for filename, intervals in _SPIN_SPANS_V10:
+        _insert_test_file(session, filename, intervals, upload_time=1)
+
+    result = _list_files("spin", *window, require_coverage=True)
+    assert result["statusCode"] == 200
+    assert json.loads(result["body"]) == expected
 
 
 @pytest.mark.parametrize(

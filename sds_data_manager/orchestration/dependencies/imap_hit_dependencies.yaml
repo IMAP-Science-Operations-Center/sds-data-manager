@@ -214,11 +214,14 @@ l0_data: &l0_data
     - source: hit
       data_type: ancillary
       descriptor: hit-event-type-lookup
+    - source: hit
+      data_type: ancillary
+      descriptor: wincorr
   outputs:
     - source: hit
       data_type: l3
       descriptor: direct-events
-      major_version: 1
+      major_version: 2
 
 (l3, macropixel):
   partition: daily
@@ -233,9 +236,23 @@ l0_data: &l0_data
       data_type: l2
       descriptor: norm-dsrf
       required: false
-      trigger_job: false
   outputs:
     - source: hit
       data_type: l3
       descriptor: macropixel
+      major_version: 1
+
+(l3, electron):
+  partition: daily
+  inputs:
+    - source: hit
+      data_type: l1b
+      descriptor: standard-rates
+    - source: hit
+      data_type: ancillary
+      descriptor: electron-intensity-factors
+  outputs:
+    - source: hit
+      data_type: l3
+      descriptor: electron
       major_version: 1

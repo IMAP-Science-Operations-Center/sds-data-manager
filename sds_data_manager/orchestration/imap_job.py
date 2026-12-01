@@ -43,7 +43,6 @@ from sds_data_manager.orchestration import (
     dagster_utilities,
     repoint_file,
     spice,
-    spin,
 )
 from sds_data_manager.orchestration.dagster_utilities import get_materialization_result
 from sds_data_manager.orchestration.dependency import DependencyConfigReader
@@ -566,6 +565,20 @@ class IMAPJobHandler:
             inputs=inputs,
         )
 
+    def _get_job_names_from_assets(self, defs, target_assets):
+        repo = defs.get_repository_def()
+
+        jobs_for_asset = []
+        for job in repo.get_all_jobs():
+            if job.name.startswith("__ASSET_JOB"):
+                continue  # Dagster's implicit job that contains every asset
+            if any(
+                target in job.asset_layer.executable_asset_keys
+                for target in target_assets
+            ):
+                jobs_for_asset.append(job.name)
+        return list(set(jobs_for_asset))
+
     def _check_for_running_dependencies(self, context):
         """Check if anything upstream of this file is currently running."""
         # Imported locally to avoid a circular import
@@ -577,6 +590,8 @@ class IMAPJobHandler:
                 self.job_config.outputs[0].to_dagster_asset()
             )
         )
+        # Get the job names from those assets
+        ancestor_job_names = self._get_job_names_from_assets(defs, input_set)
         in_flight_runs = context.instance.get_runs(
             filters=RunsFilter(
                 statuses=[
@@ -586,16 +601,40 @@ class IMAPJobHandler:
                 ]
             )
         )
+        target_partition = context.partition_key
+        target_start_date, target_end_date = (
+            dagster_utilities.parse_dates_from_partition_key(target_partition)
+        )
         conflict_found = False
         for run in in_flight_runs:
-            if run.asset_selection:
-                overlap = input_set.intersection(run.asset_selection)
-                if overlap:
-                    conflict_found = True
-                    context.log.info(
-                        f"Upstream job in progress {run.run_id}: {overlap}"
-                    )
-                    break
+            partition_key = run.tags.get("dagster/partition", None)
+            if partition_key:
+                # Skip checking any jobs that dont have overlap partitions. E.g. the
+                # start date ends before the current job's start date or begins
+                # after the target end date.
+                start_date, end_date = dagster_utilities.parse_dates_from_partition_key(
+                    partition_key
+                )
+                if end_date <= target_start_date or start_date >= target_end_date:
+                    continue
+            else:
+                # Otherwise if no partition is found don't block jobs from running
+                continue
+            if run.job_name in ancestor_job_names:
+                conflict_found = True
+                context.log.info(
+                    f"Upstream job in progress {run.run_id}: {run.job_name} for "
+                    f"partition {partition_key}"
+                )
+                break
+            # Reprocessing runs use __ASSET_JOB, so match them on asset_selection
+            elif run.asset_selection and input_set.intersection(run.asset_selection):
+                conflict_found = True
+                context.log.info(
+                    f"Upstream job in progress {run.run_id}: "
+                    f"{input_set.intersection(run.asset_selection)}"
+                )
+                break
 
         return conflict_found
 
@@ -624,11 +663,27 @@ class IMAPJobHandler:
             if not down_start or not down_end:
                 continue
 
-            # Math logic for overlapping date intervals
-            if up_start <= down_end and up_end >= down_start:
+            # Partition windows that only meet at a boundary are adjacent, not
+            # overlapping. An exact partition-key match was handled above.
+            if up_start < down_end and up_end > down_start:
                 target_keys.append(down_key)
 
         return target_keys
+
+    def _dependency_uses_same_partition_def(self, dependency: DependencyNode) -> bool:
+        """Return whether an input asset uses this job's partition definition."""
+        if self.partitions_def is None:
+            return False
+
+        # Import locally to avoid a circular import while imap_dagster builds defs.
+        from sds_data_manager.orchestration.imap_dagster import defs  # noqa: PLC0415
+
+        dependency_partitions_def = (
+            defs.get_repository_def()
+            .asset_graph.get(dependency.to_dagster_asset())
+            .partitions_def
+        )
+        return dependency_partitions_def == self.partitions_def
 
     def build_sensor(self):
         """Return a Dagster sensor monitoring for new dependencies.
@@ -677,8 +732,8 @@ class IMAPJobHandler:
                     target_partitions = self.trigger_from_new_science_inputs(
                         context, dependency, new_cursors, sensor_start_time
                     )
-                if dependency.data_type == "spice":
-                    # New SPICE inputs
+                if dependency.data_type in ("spice", "spin"):
+                    # New SPICE inputs; spin files are indexed in the SPICE table
                     target_partitions = self.trigger_from_new_non_science_inputs(
                         context,
                         dependency,
@@ -688,11 +743,6 @@ class IMAPJobHandler:
                         None,
                         "min_date_datetime",
                         "max_date_datetime",
-                    )
-                elif dependency.data_type == "spin":
-                    # New spin inputs
-                    target_partitions = self.trigger_from_new_non_science_inputs(
-                        context, dependency, new_cursors, models.SpinFiles
                     )
                 elif dependency.data_type == "ancillary":
                     # New ancillary inputs
@@ -882,11 +932,17 @@ class IMAPJobHandler:
             filter, limit=100, ascending=True
         )
 
+        dependency_uses_same_partition_def = bool(new_events) and (
+            self._dependency_uses_same_partition_def(dependency)
+        )
+        existing_target_partitions = (
+            set(context.instance.get_dynamic_partitions(self.partitions_def.name))
+            if dependency_uses_same_partition_def
+            else set()
+        )
+
         partitions_to_run = []
         for record in new_events:
-            # Update our new cursor marker to the highest storage ID seen
-            last_event_id = max(last_event_id, record.storage_id)
-
             # Get the dates of this new science file
             upstream_partition_key = record.event_log_entry.dagster_event.partition
             up_start, up_end = dagster_utilities.parse_dates_from_partition_key(
@@ -897,7 +953,27 @@ class IMAPJobHandler:
                  {record.event_log_entry.dagster_event.partition}!"""
             )
             if not up_start or not up_end:
+                # This event cannot map to a time-based partition, so consume it.
+                last_event_id = max(last_event_id, record.storage_id)
                 continue
+
+            if (
+                dependency_uses_same_partition_def
+                and upstream_partition_key not in existing_target_partitions
+            ):
+                # The input and target use the same dynamic partition set, but
+                # this key has not been registered yet. Keep the cursor before
+                # this event so the sensor retries it after the partition sensor
+                # catches up. Falling back to date overlap here can incorrectly
+                # select an adjacent partition at a shared boundary.
+                context.log.info(
+                    f"Deferring dependency partition {upstream_partition_key}; "
+                    "the matching target partition is not registered yet."
+                )
+                break
+
+            # Update our new cursor marker only once this event is processable.
+            last_event_id = max(last_event_id, record.storage_id)
 
             # Kick off jobs in a range around the file
             # TODO: This is probably too broad. But for now, this
@@ -986,15 +1062,32 @@ class IMAPJobHandler:
     def get_spin_files_inputs(
         self, session, target_start: datetime.datetime, target_end: datetime.datetime
     ) -> list[str]:
-        """Return the spin file dependencies needed to cover a time range."""
-        spin_files = spin.get_upstream_dependency_inputs_spin(
-            target_start.replace(hour=0, minute=0, second=0), target_end, False, session
+        """Return the spin files that cover a time range, best last.
+
+        A required spin input must cover the whole range: any gap longer than
+        the spin seam tolerance, or any gap at either edge, skips the job. An
+        optional spin input returns whatever spin files exist.
+        """
+        required = self.job_config.spin_input.required
+        spin_files, gaps = spice.get_upstream_dependency_inputs_spin(
+            target_start, target_end, require_coverage=required
         )
-        if not spin_files and self.job_config.spin_input.required:
+        if required and gaps:
+            # Gaps come back in seconds past J2000; report them as UTC offsets
+            # from the window start so the skip reason is readable.
+            start_et = spice._seconds_since_j2000(target_start)
+            readable_gaps = [
+                tuple(
+                    (
+                        target_start + datetime.timedelta(seconds=et - start_et)
+                    ).isoformat()
+                    for et in gap
+                )
+                for gap in gaps
+            ]
             raise MissingDependenciesError(
-                f"""Missing dependency for
-                {self.job_config.spin_input.to_dagster_name()}
-                between {target_start} and {target_end}"""
+                f"{self.job_config.spin_input.to_dagster_name()} does not cover "
+                f"{target_start} to {target_end}: gaps {readable_gaps}"
             )
         return spin_files
 
