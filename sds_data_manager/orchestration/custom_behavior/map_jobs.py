@@ -140,7 +140,7 @@ class L2MapJob(MapJob):
     "lo", "l3", "enasbs-h-hf-sp-ram-hae-6deg-6mo"
 )
 @JobBuilderRegistry.register_descriptor_pattern(
-    "lo", "l3", "enasbsMsk-h-hf-sp-ram-hae-6deg-6mo"
+    "lo", "l3", r"l\d\d\d-enasbsMsk-h-hf-sp-ram-hae-6deg-6mo"
 )
 class L3MapJob(MapJob):
     """Overriding parts of the processing pipeline for L3 maps."""
@@ -151,4 +151,19 @@ class L3MapJob(MapJob):
             job,
             allowed_days=list(range(7)),  # run daily
             allowed_hours=[9],  # run at 9am UTC
+        )
+
+
+@JobBuilderRegistry.register_descriptor_pattern(
+    "lo", "l3", r"ilo-enasbsMsk-h-hf-sp-ram-hae-6deg-6mo"
+)
+class L3CombinedMapJob(MapJob):
+    """Overriding parts of the processing pipeline for L3 combined maps."""
+
+    def __init__(self, job):
+        """Initialize the handler, setting the allowed days and hours."""
+        super().__init__(
+            job,
+            allowed_days=list(range(7)),  # run daily
+            allowed_hours=[11],  # run at 11am UTC
         )
