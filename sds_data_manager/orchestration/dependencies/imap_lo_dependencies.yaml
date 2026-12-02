@@ -875,8 +875,9 @@ lo_l3_sp_ena_map_inputs: &lo_l3_sp_ena_map_inputs
 # "Row" labels below refer to rows in the
 # Updated Lo L3 maps spreadsheet
 
-# Row 12
+# lXXX-spxnsnbs-h-sf-nsp-ram-hae-6deg-6mo
 (l3, l075-spxnsnbs-h-sf-nsp-ram-hae-6deg-6mo):
+  partition: 6mo
   inputs:
     - *spice_common
     - source: lo
@@ -889,6 +890,7 @@ lo_l3_sp_ena_map_inputs: &lo_l3_sp_ena_map_inputs
       major_version: 1
 
 (l3, l090-spxnsnbs-h-sf-nsp-ram-hae-6deg-6mo):
+  partition: 6mo
   inputs:
     - *spice_common
     - source: lo
@@ -901,6 +903,7 @@ lo_l3_sp_ena_map_inputs: &lo_l3_sp_ena_map_inputs
       major_version: 1
 
 (l3, l105-spxnsnbs-h-sf-nsp-ram-hae-6deg-6mo):
+  partition: 6mo
   inputs:
     - *spice_common
     - source: lo
@@ -912,8 +915,9 @@ lo_l3_sp_ena_map_inputs: &lo_l3_sp_ena_map_inputs
       descriptor: l105-spxnsnbs-h-sf-nsp-ram-hae-6deg-6mo
       major_version: 1
 
-# Row 13
+# lXXX-enasbs-h-hf-sp-ram-hae-6deg-6mo
 (l3, l075-enasbs-h-hf-sp-ram-hae-6deg-6mo):
+  partition: 6mo
   inputs:
     - *lo_l3_sp_ena_map_inputs
     - source: lo
@@ -926,6 +930,7 @@ lo_l3_sp_ena_map_inputs: &lo_l3_sp_ena_map_inputs
       major_version: 1
 
 (l3, l090-enasbs-h-hf-sp-ram-hae-6deg-6mo):
+  partition: 6mo
   inputs:
     - *lo_l3_sp_ena_map_inputs
     - source: lo
@@ -938,6 +943,7 @@ lo_l3_sp_ena_map_inputs: &lo_l3_sp_ena_map_inputs
       major_version: 1
 
 (l3, l105-enasbs-h-hf-sp-ram-hae-6deg-6mo):
+  partition: 6mo
   inputs:
     - *lo_l3_sp_ena_map_inputs
     - source: lo
@@ -949,8 +955,9 @@ lo_l3_sp_ena_map_inputs: &lo_l3_sp_ena_map_inputs
       descriptor: l105-enasbs-h-hf-sp-ram-hae-6deg-6mo
       major_version: 1
 
-# Row 14
+# lXXX-spxsbs-h-hf-nsp-ram-hae-6deg-6mo
 (l3, l075-spxsbs-h-hf-nsp-ram-hae-6deg-6mo):
+  partition: 6mo
   inputs:
     - *spice_common
     - source: lo
@@ -963,6 +970,7 @@ lo_l3_sp_ena_map_inputs: &lo_l3_sp_ena_map_inputs
       major_version: 1
 
 (l3, l090-spxsbs-h-hf-nsp-ram-hae-6deg-6mo):
+  partition: 6mo
   inputs:
     - *spice_common
     - source: lo
@@ -975,6 +983,7 @@ lo_l3_sp_ena_map_inputs: &lo_l3_sp_ena_map_inputs
       major_version: 1
 
 (l3, l105-spxsbs-h-hf-nsp-ram-hae-6deg-6mo):
+  partition: 6mo
   inputs:
     - *spice_common
     - source: lo
@@ -987,8 +996,9 @@ lo_l3_sp_ena_map_inputs: &lo_l3_sp_ena_map_inputs
       major_version: 1
 
 
-# Row 15
+# lXXX-spxsbs-h-hf-sp-ram-hae-6deg-6mo
 (l3, l075-spxsbs-h-hf-sp-ram-hae-6deg-6mo):
+  partition: 6mo
   inputs:
     - *spice_common
     - source: lo
@@ -1001,6 +1011,7 @@ lo_l3_sp_ena_map_inputs: &lo_l3_sp_ena_map_inputs
       major_version: 1
 
 (l3, l090-spxsbs-h-hf-sp-ram-hae-6deg-6mo):
+  partition: 6mo
   inputs:
     - *spice_common
     - source: lo
@@ -1013,6 +1024,7 @@ lo_l3_sp_ena_map_inputs: &lo_l3_sp_ena_map_inputs
       major_version: 1
 
 (l3, l105-spxsbs-h-hf-sp-ram-hae-6deg-6mo):
+  partition: 6mo
   inputs:
     - *spice_common
     - source: lo
@@ -1025,8 +1037,9 @@ lo_l3_sp_ena_map_inputs: &lo_l3_sp_ena_map_inputs
       major_version: 1
 
 
-# Row 16
+# (lXXX/ilo)-spxnsnbsMsk-h-sf-nsp-ram-hae-6deg-6mo
 (l3, l075-spxnsnbsMsk-h-sf-nsp-ram-hae-6deg-6mo):
+  partition: 6mo
   inputs:
     - *spice_common
     - source: lo
@@ -1039,6 +1052,7 @@ lo_l3_sp_ena_map_inputs: &lo_l3_sp_ena_map_inputs
       major_version: 1
 
 (l3, l090-spxnsnbsMsk-h-sf-nsp-ram-hae-6deg-6mo):
+  partition: 6mo
   inputs:
     - *spice_common
     - source: lo
@@ -1051,6 +1065,7 @@ lo_l3_sp_ena_map_inputs: &lo_l3_sp_ena_map_inputs
       major_version: 1
 
 (l3, l105-spxnsnbsMsk-h-sf-nsp-ram-hae-6deg-6mo):
+  partition: 6mo
   inputs:
     - *spice_common
     - source: lo
@@ -1063,6 +1078,7 @@ lo_l3_sp_ena_map_inputs: &lo_l3_sp_ena_map_inputs
       major_version: 1
 
 (l3, ilo-spxnsnbsMsk-h-sf-nsp-ram-hae-6deg-6mo):
+  partition: 6mo
   inputs:
     - *spice_common
     - source: lo
@@ -1075,8 +1091,9 @@ lo_l3_sp_ena_map_inputs: &lo_l3_sp_ena_map_inputs
       major_version: 1
 
 
-# Row 17
+# ilo-spxsnbsMsk-h-sf-nsp-ram-hae-6deg-6mo
 (l3, ilo-spxsnbsMsk-h-sf-nsp-ram-hae-6deg-6mo):
+  partition: 6mo
   inputs:
     - *spice_common
     - source: lo
@@ -1088,8 +1105,9 @@ lo_l3_sp_ena_map_inputs: &lo_l3_sp_ena_map_inputs
       descriptor: ilo-spxsnbsMsk-h-sf-nsp-ram-hae-6deg-6mo
       major_version: 1
 
-# Row 18
+# ilo-spxsbsMsk-h-sf-nsp-ram-hae-6deg-6mo
 (l3, ilo-spxsbsMsk-h-sf-nsp-ram-hae-6deg-6mo):
+  partition: 6mo
   inputs:
     - *spice_common
     - source: lo
@@ -1102,8 +1120,9 @@ lo_l3_sp_ena_map_inputs: &lo_l3_sp_ena_map_inputs
       major_version: 1
 
 
-# Row 19
+# (lXXX/ilo)-enasbsMsk-h-hf-sp-ram-hae-6deg-6mo
 (l3, l075-enasbsMsk-h-hf-sp-ram-hae-6deg-6mo):
+  partition: 6mo
   inputs:
     - *lo_l3_sp_ena_map_inputs
     - source: lo
@@ -1116,6 +1135,7 @@ lo_l3_sp_ena_map_inputs: &lo_l3_sp_ena_map_inputs
       major_version: 1
 
 (l3, l090-enasbsMsk-h-hf-sp-ram-hae-6deg-6mo):
+  partition: 6mo
   inputs:
     - *lo_l3_sp_ena_map_inputs
     - source: lo
@@ -1128,6 +1148,7 @@ lo_l3_sp_ena_map_inputs: &lo_l3_sp_ena_map_inputs
       major_version: 1
 
 (l3, l105-enasbsMsk-h-hf-sp-ram-hae-6deg-6mo):
+  partition: 6mo
   inputs:
     - *lo_l3_sp_ena_map_inputs
     - source: lo
@@ -1140,6 +1161,7 @@ lo_l3_sp_ena_map_inputs: &lo_l3_sp_ena_map_inputs
       major_version: 1
 
 (l3, ilo-enasbsMsk-h-hf-sp-ram-hae-6deg-6mo):
+  partition: 6mo
   inputs:
     - *spice_common
     - source: lo
@@ -1157,9 +1179,9 @@ lo_l3_sp_ena_map_inputs: &lo_l3_sp_ena_map_inputs
       descriptor: ilo-enasbsMsk-h-hf-sp-ram-hae-6deg-6mo
       major_version: 1
 
-# Row 20
-#lXXX-spxsbsMsk-h-hf-nsp-ram-hae-6deg-6mo
+# (lXXX/ilo)-spxsbsMsk-h-hf-nsp-ram-hae-6deg-6mo
 (l3, l075-spxsbsMsk-h-hf-nsp-ram-hae-6deg-6mo):
+  partition: 6mo
   inputs:
     - *spice_common
     - source: lo
@@ -1172,6 +1194,7 @@ lo_l3_sp_ena_map_inputs: &lo_l3_sp_ena_map_inputs
       major_version: 1
 
 (l3, l090-spxsbsMsk-h-hf-nsp-ram-hae-6deg-6mo):
+  partition: 6mo
   inputs:
     - *spice_common
     - source: lo
@@ -1184,6 +1207,7 @@ lo_l3_sp_ena_map_inputs: &lo_l3_sp_ena_map_inputs
       major_version: 1
 
 (l3, l105-spxsbsMsk-h-hf-nsp-ram-hae-6deg-6mo):
+  partition: 6mo
   inputs:
     - *spice_common
     - source: lo
@@ -1196,6 +1220,7 @@ lo_l3_sp_ena_map_inputs: &lo_l3_sp_ena_map_inputs
       major_version: 1
 
 (l3, ilo-spxsbsMsk-h-hf-nsp-ram-hae-6deg-6mo):
+  partition: 6mo
   inputs:
     - *spice_common
     - source: lo
@@ -1208,9 +1233,9 @@ lo_l3_sp_ena_map_inputs: &lo_l3_sp_ena_map_inputs
       major_version: 1
 
 
-# Row 21
-#lXXX-spxsbsMsk-h-hf-sp-ram-hae-6deg-6mo
+# (lXXX/ilo)-spxsbsMsk-h-hf-sp-ram-hae-6deg-6mo
 (l3, l075-spxsbsMsk-h-hf-sp-ram-hae-6deg-6mo):
+  partition: 6mo
   inputs:
     - *spice_common
     - source: lo
@@ -1223,6 +1248,7 @@ lo_l3_sp_ena_map_inputs: &lo_l3_sp_ena_map_inputs
       major_version: 1
 
 (l3, l090-spxsbsMsk-h-hf-sp-ram-hae-6deg-6mo):
+  partition: 6mo
   inputs:
     - *spice_common
     - source: lo
@@ -1235,6 +1261,7 @@ lo_l3_sp_ena_map_inputs: &lo_l3_sp_ena_map_inputs
       major_version: 1
 
 (l3, l105-spxsbsMsk-h-hf-sp-ram-hae-6deg-6mo):
+  partition: 6mo
   inputs:
     - *spice_common
     - source: lo
@@ -1247,6 +1274,7 @@ lo_l3_sp_ena_map_inputs: &lo_l3_sp_ena_map_inputs
       major_version: 1
 
 (l3, ilo-spxsbsMsk-h-hf-sp-ram-hae-6deg-6mo):
+  partition: 6mo
   inputs:
     - *spice_common
     - source: lo
