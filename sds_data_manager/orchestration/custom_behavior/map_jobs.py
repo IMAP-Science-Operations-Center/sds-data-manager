@@ -26,6 +26,9 @@ class MapJob(imap_job.IMAPJobHandler):
     def __init__(self, job, allowed_days: list[int], allowed_hours: list[int]):
         """Initialize the handler, overriding sensor and run parameters.
 
+        The sensor will request a run for every combination of the allowed
+        days and hours.
+
         allowed_days: list of integer weekday numbers when the job will run
             (Monday is day 0)
         allowed_hours: list of integer hours when the job will run
