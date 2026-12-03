@@ -3,7 +3,6 @@
 import datetime
 import hashlib
 import json
-import logging
 import os
 
 import boto3
@@ -23,9 +22,7 @@ from sds_data_manager.orchestration.dependency import (
 from sds_data_manager.orchestration.imap_job import partition_map, priority_levels
 from sds_data_manager.orchestration.types import Node
 
-SQS_CLIENT = boto3.client("sqs")
-
-logger = logging.getLogger(__name__)
+SQS_CLIENT = boto3.client("sqs", "us-west-2")
 
 
 def read_sqs_messages(sqs_queue_url=None):
@@ -84,7 +81,7 @@ def process_single_message(context: SensorEvaluationContext, message, sqs_queue_
     )
 
     # Get the assets for this reprocessing
-    result = get_job_assets(reader, instrument, data_level, descriptor)
+    result = get_job_assets(context, reader, instrument, data_level, descriptor)
     if result is None:
         # If there is no root node continue.
         delete_sqs_message(sqs_queue_url, message)
@@ -138,6 +135,7 @@ def process_single_message(context: SensorEvaluationContext, message, sqs_queue_
 
 
 def get_job_assets(
+    context: SensorEvaluationContext,
     reader: DependencyConfigReader,
     instrument: str,
     data_level: str | None,
@@ -147,7 +145,7 @@ def get_job_assets(
     if not data_level:
         kickoff_jobs = get_kickoff_jobs(instrument)
         if not kickoff_jobs:
-            logger.warning(f"No kickoff jobs found for {instrument}. Skipping.")
+            context.log.warning(f"No kickoff jobs found for {instrument}. Skipping.")
             return None
         job_node = kickoff_jobs[0]
     else:
@@ -160,7 +158,7 @@ def get_job_assets(
                     Node(instrument, data_level, descriptor)
                 )
             except ValueError:
-                logger.warning(
+                context.log.warning(
                     f"No job found for ({instrument}, {data_level}, {descriptor}). "
                     "Check that the instrument, data_level, and descriptor combination "
                     "is valid. Skipping."
@@ -170,7 +168,7 @@ def get_job_assets(
     # skip.
     output_keys = [AssetKey(output.to_dagster_name()) for output in job_node.outputs]
     if not output_keys:
-        logger.warning(
+        context.log.warning(
             f"Job node for ({instrument}, {data_level}, {descriptor}) has no outputs."
             f" Skipping."
         )
