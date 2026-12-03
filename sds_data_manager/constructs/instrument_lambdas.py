@@ -3,7 +3,7 @@
 import datetime
 from pathlib import Path
 
-from aws_cdk import Duration, Environment
+from aws_cdk import Duration
 from aws_cdk import aws_ec2 as ec2
 from aws_cdk import aws_lambda as lambda_
 from aws_cdk import aws_sqs as sqs
@@ -21,7 +21,6 @@ class ReprocessingTools(Construct):
         construct_id: str,
         api: ApiGateway,
         code: lambda_.Code,
-        env: Environment,
         rds_security_group: ec2.SecurityGroup,
         vpc: ec2.Vpc,
         layers: list,
@@ -35,16 +34,10 @@ class ReprocessingTools(Construct):
             Parent construct.
         construct_id : str
             A unique string identifier for this construct.
-        env : Environment
-            Account and region.
-        api : obj
-            The APIGateway stack
-        data_bucket: s3.Bucket
-            S3 bucket.
+        api : ApiGateway
+            An instance of the ApiGateway construct.
         code : lambda_.Code
-            Lambda code bundle.
-        rds_construct: SdpDatabase
-            Database stack.
+            The code to run in the lambda function.
         rds_security_group : ec2.SecurityGroup
             RDS security group.
         vpc : ec2.Vpc
@@ -120,7 +113,6 @@ class ReprocessingTools(Construct):
             handler="SDSCode.pipeline_lambdas.reprocessing_proxy.lambda_handler",
             runtime=lambda_.Runtime.PYTHON_3_12,
             environment={
-                "AWS_REGION": env.region,
                 "QUEUE_URL": self.reprocessing_queue.queue_url,
                 "DEPENDENCY_DIR": "/opt",
             },
