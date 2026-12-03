@@ -1,4 +1,4 @@
-"""Override behavior for l2 Map processing."""
+"""Override behavior for l2 and l3 map processing."""
 
 import datetime
 
@@ -20,19 +20,25 @@ from sds_data_manager.orchestration.maps_utils import (
 CADENCE_PATTERN = rf"{'|'.join([desc for desc in _CADENCE_TYPES])}"
 
 
-@JobBuilderRegistry.register_descriptor_pattern("ultra", "l2", CADENCE_PATTERN)
-@JobBuilderRegistry.register_descriptor_pattern("hi", "l2", CADENCE_PATTERN)
-@JobBuilderRegistry.register_descriptor_pattern("lo", "l2", CADENCE_PATTERN)
-class L2MapJob(imap_job.IMAPJobHandler):
-    """Overriding parts of the Hi processing pipeline."""
+class MapJob(imap_job.IMAPJobHandler):
+    """Overriding parts of the processing pipeline for L2 and L3 maps."""
 
-    def __init__(self, job):
-        """Initialize the handler, then override the sensor run frequency."""
+    def __init__(self, job, allowed_days: list[int], allowed_hours: list[int]):
+        """Initialize the handler, overriding sensor and run parameters.
+
+        allowed_days: list of integer weekday numbers when the job will run
+            (Monday is day 0)
+        allowed_hours: list of integer hours when the job will run
+            (Midnight is hour 0)
+        """
         super().__init__(job)
-        # Poll every 30 minutes so we reliably catch the Monday 6am UTC
+
+        self.allowed_days = allowed_days
+        self.allowed_hours = allowed_hours
+        # Poll every 30 minutes so we reliably catch the hour
         # window (see build_sensor), without missing it due to daemon tick
         # drift. The weekday/hour guard in build_sensor is what actually
-        # restricts kickoffs to once a week.
+        # restricts kickoffs to only the allowed days.
         self.sensor_run_frequency = 1800
 
     def build_sensor(self):
@@ -42,7 +48,8 @@ class L2MapJob(imap_job.IMAPJobHandler):
         That job is part of the @asset's job.
         This job simply alerts the asset if there is the *potential* to start.
 
-        1) Only proceed if it's currently Monday 6am UTC. The sensor itself
+        1) Only proceed if it's currently an allowed day and time, according
+           to this class's instance variables.  The sensor itself
            polls more often than that (see sensor_run_frequency) purely so it
            doesn't miss the window.
         2) Check for any new partitions since last sensor tick.
@@ -57,9 +64,11 @@ class L2MapJob(imap_job.IMAPJobHandler):
         )
         def _sensor(context: SensorEvaluationContext):
             now = datetime.datetime.now(datetime.timezone.utc)
-            # Monday == weekday 0. Only kick off progressive maps once a
-            # week, on Monday at 6am UTC.
-            if now.weekday() != 0 or now.hour != 6:
+            # Only kick off maps on prescribed days and hours. Monday == weekday 0.
+            if (
+                now.weekday() not in self.allowed_days
+                or now.hour not in self.allowed_hours
+            ):
                 context.log.info("Not the right day or time to kick off a new run.")
                 return
 
@@ -110,3 +119,51 @@ class L2MapJob(imap_job.IMAPJobHandler):
             context.update_cursor(partition_name)
 
         return _sensor
+
+
+@JobBuilderRegistry.register_descriptor_pattern("ultra", "l2", CADENCE_PATTERN)
+@JobBuilderRegistry.register_descriptor_pattern("hi", "l2", CADENCE_PATTERN)
+@JobBuilderRegistry.register_descriptor_pattern("lo", "l2", CADENCE_PATTERN)
+class L2MapJob(MapJob):
+    """Overriding parts of the processing pipeline for L2 maps."""
+
+    def __init__(self, job):
+        """Initialize the handler, setting the allowed days and hours."""
+        super().__init__(
+            job,
+            allowed_days=[0],  # run on Monday only
+            allowed_hours=[6],  # run at 6am UTC
+        )
+
+
+@JobBuilderRegistry.register_descriptor_pattern(
+    "lo", "l3", "enasbs-h-hf-sp-ram-hae-6deg-6mo"
+)
+@JobBuilderRegistry.register_descriptor_pattern(
+    "lo", "l3", r"l\d\d\d-enasbsMsk-h-hf-sp-ram-hae-6deg-6mo"
+)
+class L3MapJob(MapJob):
+    """Overriding parts of the processing pipeline for L3 maps."""
+
+    def __init__(self, job):
+        """Initialize the handler, setting the allowed days and hours."""
+        super().__init__(
+            job,
+            allowed_days=list(range(7)),  # run daily
+            allowed_hours=[20],
+        )
+
+
+@JobBuilderRegistry.register_descriptor_pattern(
+    "lo", "l3", r"ilo-enasbsMsk-h-hf-sp-ram-hae-6deg-6mo"
+)
+class L3CombinedMapJob(MapJob):
+    """Overriding parts of the processing pipeline for L3 combined maps."""
+
+    def __init__(self, job):
+        """Initialize the handler, setting the allowed days and hours."""
+        super().__init__(
+            job,
+            allowed_days=list(range(7)),  # run daily
+            allowed_hours=[22],
+        )
