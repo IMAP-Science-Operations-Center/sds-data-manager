@@ -53,8 +53,13 @@ def strip_key(key: str):
 
 
 def node_exists(yaml_dir: Path, instrument, data_level, descriptor) -> bool:
-    """Check if a descriptor exists in the dependency config file."""
-    yaml_file = yaml_dir / "dependencies" / f"imap_{instrument}_dependencies.yaml"
+    """Check if a descriptor exists in the dependency config file.
+
+    ``yaml_dir`` is the directory that directly contains the
+    ``imap_<instrument>_dependencies.yaml`` files. In the deployed lambda this is
+    ``/opt``, where the dependency YAML layer extracts its contents flat.
+    """
+    yaml_file = yaml_dir / f"imap_{instrument}_dependencies.yaml"
     if not yaml_file.exists():
         raise FileNotFoundError(
             f"Dependency configuration file not found for '{instrument}' at {yaml_file}"
