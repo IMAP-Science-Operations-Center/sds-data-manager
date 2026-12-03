@@ -872,9 +872,6 @@ lo_l3_sp_ena_map_inputs: &lo_l3_sp_ena_map_inputs
 
 # ======== Level L3 ========
 
-# "Row" labels below refer to rows in the
-# Updated Lo L3 maps spreadsheet
-
 # lXXX-spxnsnbs-h-sf-nsp-ram-hae-6deg-6mo
 (l3, l075-spxnsnbs-h-sf-nsp-ram-hae-6deg-6mo):
   partition: 6mo
