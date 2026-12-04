@@ -150,7 +150,7 @@ class L3MapJob(MapJob):
         super().__init__(
             job,
             allowed_days=list(range(7)),  # run daily
-            allowed_hours=[20],
+            allowed_hours=[9],
         )
 
 
@@ -165,5 +165,5 @@ class L3CombinedMapJob(MapJob):
         super().__init__(
             job,
             allowed_days=list(range(7)),  # run daily
-            allowed_hours=[22],
+            allowed_hours=[11],
         )
