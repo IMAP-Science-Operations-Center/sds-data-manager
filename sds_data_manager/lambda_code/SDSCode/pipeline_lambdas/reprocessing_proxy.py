@@ -32,7 +32,7 @@ def validate_reprocess_params(
     message = None
     if not instrument:
         message = "Missing 'instrument' parameter."
-    if instrument not in VALID_REPROCESSING_INSTRUMENTS:
+    elif instrument not in VALID_REPROCESSING_INSTRUMENTS:
         message = f"'{instrument}' is not a valid instrument."
     if not start_date:
         message = "Missing 'start_date' parameter."
