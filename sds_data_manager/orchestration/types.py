@@ -368,10 +368,18 @@ class DependencyNode(Node):
             asset_key
         )
 
-        # Drop partitions that are no longer in the asset's dynamic partition set
-        # (e.g. windows from an old cadence starts)
-        assets_def = context.repository_def.assets_defs_by_key.get(asset_key)
-        partitions_def = assets_def.partitions_def if assets_def else None
+        if not materialized_partitions:
+            return set()
+
+        # Imported locally to avoid a circular import while imap_dagster builds defs.
+        from sds_data_manager.orchestration.imap_dagster import defs  # noqa: PLC0415
+
+        asset_graph = defs.get_repository_def().asset_graph
+        partitions_def = (
+            asset_graph.get(asset_key).partitions_def
+            if asset_graph.has(asset_key)
+            else None
+        )
         if isinstance(partitions_def, DynamicPartitionsDefinition):
             current = set(context.instance.get_dynamic_partitions(partitions_def.name))
             materialized_partitions = materialized_partitions & current
@@ -399,9 +407,10 @@ class DependencyNode(Node):
 
         # Loop through the partitions to determine if they span the time range
         for partition in materialized_partitions:
-            partition_start, partition_end = (
-                dagster_utilities.parse_dates_from_partition_key(partition)
-            )
+            (
+                partition_start,
+                partition_end,
+            ) = dagster_utilities.parse_dates_from_partition_key(partition)
 
             if not partition_start or not partition_end:
                 continue
