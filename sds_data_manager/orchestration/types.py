@@ -9,6 +9,7 @@ from dagster import (
     AssetExecutionContext,
     AssetKey,
     DagsterEventType,
+    DynamicPartitionsDefinition,
     EventRecordsFilter,
 )
 
@@ -351,6 +352,32 @@ class DependencyNode(Node):
                 f"{DATE_RANGE_OPTIONS} and be positive."
             )
 
+    def _get_materialized_partitions(
+        self,
+        context: AssetExecutionContext,
+    ) -> set[str]:
+        """Return a list of materialized (non-stale) partitions.
+
+        Excludes partitions whose materializations have been wiped.
+        Such partitions are retained by Dagster but not considered
+        part of the asset's dynamic partition set.
+        """
+        # Fetch a list of all partition keys that have EVER been materialized
+        asset_key = self.to_dagster_asset()
+        materialized_partitions = context.instance.get_materialized_partitions(
+            asset_key
+        )
+
+        # Drop partitions that are no longer in the asset's dynamic partition set
+        # (e.g. windows from an old cadence starts)
+        assets_def = context.repository_def.assets_defs_by_key.get(asset_key)
+        partitions_def = assets_def.partitions_def if assets_def else None
+        if isinstance(partitions_def, DynamicPartitionsDefinition):
+            current = set(context.instance.get_dynamic_partitions(partitions_def.name))
+            materialized_partitions = materialized_partitions & current
+
+        return materialized_partitions
+
     def get_all_files_in_time_range(
         self,
         context: AssetExecutionContext,
@@ -360,10 +387,7 @@ class DependencyNode(Node):
         """Return the metadata of all assets between start_dt and end_dt."""
         metadata = []
 
-        # Fetch a list of all partition keys that have EVER been materialized
-        materialized_partitions = context.instance.get_materialized_partitions(
-            self.to_dagster_asset()
-        )
+        materialized_partitions = self._get_materialized_partitions(context)
 
         if not materialized_partitions:
             context.log.info(

@@ -1,14 +1,19 @@
 """Tests for classes in types.py."""
 
 from datetime import datetime, timezone
+from unittest.mock import Mock
 
 import pytest
+from dagster import (
+    AssetExecutionContext,
+    DynamicPartitionsDefinition,
+)
 
 from sds_data_manager.orchestration.maps_utils import (
     _CADENCE_TYPES,
     FIRST_MAP_START_DATE,
 )
-from sds_data_manager.orchestration.types import MapWindow
+from sds_data_manager.orchestration.types import DependencyNode, MapWindow
 
 #### Test for BaseENAMapPartition class #####
 
@@ -46,3 +51,31 @@ def test_get_windows_since(cadence_str):
         # The start and end should always fall on the 25th of whatever month
         assert window.start.day == 25
         assert window.end.day == 25
+
+
+def test_get_materialized_partitions_ignores_missing_dynamic_partitions():
+    node = DependencyNode(
+        source="lo",
+        data_type="l2",
+        descriptor="not-a-descriptor",
+    )
+
+    context = Mock(AssetExecutionContext)
+    context.instance.get_materialized_partitions.return_value = {
+        "stale_partition_key",
+        "fresh_partition_key",
+    }
+
+    assets_def = Mock()
+    context.repository_def.assets_defs_by_key = {node.to_dagster_asset(): assets_def}
+
+    partitions_def = Mock(DynamicPartitionsDefinition)
+    assets_def.partitions_def = partitions_def
+
+    context.instance.get_dynamic_partitions.return_value = [
+        "fresh_partition_key",
+        "unmaterialized_partition_key",
+    ]
+
+    materialized_partitions = node._get_materialized_partitions(context)
+    assert materialized_partitions == {"fresh_partition_key"}
