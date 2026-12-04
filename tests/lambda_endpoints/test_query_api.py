@@ -59,6 +59,10 @@ def expected_response():
                 "cr": None,
                 "crid": None,
                 "released": True,
+                "nominal_coverage_start": None,
+                "nominal_coverage_end": None,
+                "dependency_file": None,
+                "dependency_hash": None,
             }
         ]
     )
@@ -363,6 +367,10 @@ def expected_response_ancillary_table():
                 "extension": "csv",
                 "ingestion_date": "20210101 10:13:12",
                 "released": True,
+                "nominal_coverage_start": None,
+                "nominal_coverage_end": None,
+                "dependency_file": None,
+                "dependency_hash": None,
             }
         ]
     )
@@ -608,3 +616,61 @@ def test_invalid_version_alias_returns_400(session):
     returned_query = query_api.lambda_handler(event=event, context={})
 
     assert returned_query["statusCode"] == 400
+
+
+def test_coverage_keeps_its_time_of_day(session):
+    """Coverage comes back as ISO 8601 timestamps in UTC, not YYYYMMDD dates."""
+    session.add(
+        models.ScienceFiles(
+            file_path="test/imap_hi_l1b_45sensor-de_20251107-repoint00123_v001.cdf",
+            instrument="hi",
+            data_level="l1b",
+            descriptor="45sensor-de",
+            start_date=datetime.datetime(2025, 11, 7),
+            repointing=123,
+            major_version=1,
+            minor_version=1,
+            extension="cdf",
+            ingestion_date=datetime.datetime(2025, 11, 8, tzinfo=datetime.UTC),
+            released=True,
+            nominal_coverage_start=datetime.datetime(
+                2025, 11, 7, 3, 12, 0, 421900, tzinfo=datetime.UTC
+            ),
+            nominal_coverage_end=datetime.datetime(
+                2025, 11, 8, 2, 50, tzinfo=datetime.UTC
+            ),
+        )
+    )
+    session.commit()
+
+    returned_query = query_api.lambda_handler(
+        event={"queryStringParameters": {"instrument": "hi"}}, context={}
+    )
+
+    assert returned_query["statusCode"] == 200
+    [result] = json.loads(returned_query["body"])
+    assert result["start_date"] == "20251107"
+    assert result["nominal_coverage_start"] == "2025-11-07T03:12:00.421900+00:00"
+    assert result["nominal_coverage_end"] == "2025-11-08T02:50:00+00:00"
+
+
+@pytest.mark.parametrize("param", ["nominal_coverage_start", "nominal_coverage_end"])
+def test_coverage_is_not_an_equality_filter(session, param):
+    """An exact match on a coverage timestamp isn't offered as a filter."""
+    event = {"queryStringParameters": {param: "2025-11-07T00:00:00+00:00"}}
+
+    returned_query = query_api.lambda_handler(event=event, context={})
+
+    assert returned_query["statusCode"] == 400
+    assert param_not_valid_in_response(returned_query["body"], param, "science")
+
+
+def test_dependency_hash_is_an_equality_filter(session):
+    """Provenance can be filtered on, for finding what a job made."""
+    _populate_test_data(session)
+    event = {"queryStringParameters": {"dependency_hash": "0123abcd"}}
+
+    returned_query = query_api.lambda_handler(event=event, context={})
+
+    assert returned_query["statusCode"] == 200
+    assert json.loads(returned_query["body"]) == []

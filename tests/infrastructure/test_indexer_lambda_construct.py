@@ -3,7 +3,7 @@
 import pytest
 from aws_cdk import aws_ec2 as ec2
 from aws_cdk import aws_rds as rds
-from aws_cdk.assertions import Template
+from aws_cdk.assertions import Match, Template
 
 from sds_data_manager.constructs.data_bucket_construct import DataBucketConstruct
 from sds_data_manager.constructs.database_construct import SdpDatabase
@@ -12,6 +12,8 @@ from sds_data_manager.constructs.indexer_lambda_construct import (
     IndexerLambda,
 )
 from sds_data_manager.constructs.networking_construct import NetworkingConstruct
+
+DATA_ACCESS_URL = "https://api.dev.imap-mission.com"
 
 
 @pytest.fixture
@@ -36,25 +38,30 @@ def template(stack, env, code):
         code=code,
         layers=[],
     )
+    # The indexers look up pointing times through the SDC API, so they run in
+    # subnets with internet access, as the stack builder sets them up.
+    egress_subnets = ec2.SubnetSelection(subnet_type=ec2.SubnetType.PRIVATE_WITH_EGRESS)
     IndexerLambda(
         stack,
         "indexer-lambda",
         code=code,
         db_secret_name="test-secrets",  # noqa
         vpc=networking_construct.vpc,
-        vpc_subnets=database_construct.rds_subnet_selection,
+        vpc_subnets=egress_subnets,
         rds_security_group=database_construct.rds_security_group,
         data_bucket=data_bucket.data_bucket,
         layers=[],
+        data_access_url=DATA_ACCESS_URL,
     )
     IDEXL0IndexerLambda(
         stack,
         "idex-indexer-lambda",
         db_secret_name="test-secrets",  # noqa
         vpc=networking_construct.vpc,
-        vpc_subnets=database_construct.rds_subnet_selection,
+        vpc_subnets=egress_subnets,
         rds_security_group=database_construct.rds_security_group,
         data_bucket=data_bucket.data_bucket,
+        data_access_url=DATA_ACCESS_URL,
     )
 
     template = Template.from_stack(stack)
@@ -66,3 +73,19 @@ def test_indexer_role(template):
     template.resource_count_is("AWS::IAM::Role", 6)
     # 4 for RDS stack + 1 for indexer lambda + 1 for idex indexer lambda
     template.resource_count_is("AWS::Lambda::Function", 5)
+
+
+@pytest.mark.parametrize("function_name", ["file-indexer", "idex-l0-file-indexer"])
+def test_indexers_use_their_environments_api(template, function_name):
+    """Both indexers get the API URL that coverage lookups go to."""
+    template.has_resource_properties(
+        "AWS::Lambda::Function",
+        {
+            "FunctionName": function_name,
+            "Environment": {
+                "Variables": Match.object_like(
+                    {"IMAP_DATA_ACCESS_URL": DATA_ACCESS_URL}
+                )
+            },
+        },
+    )

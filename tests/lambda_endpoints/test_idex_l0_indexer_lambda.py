@@ -112,6 +112,16 @@ def test_s3_sci_event(session, s3_client, events_client, setup_data):
     assert result[0].minor_version == 1
     assert result[0].start_date == datetime.datetime(2025, 3, 31, 0, 0)
 
+    # The science_files row gets the day the file name covers. SQLite returns the
+    # timestamps without their timezone.
+    [science_row] = session.query(models.ScienceFiles).all()
+    assert science_row.nominal_coverage_start.replace(tzinfo=None) == datetime.datetime(
+        2024, 1, 1
+    )
+    assert science_row.nominal_coverage_end.replace(tzinfo=None) == datetime.datetime(
+        2024, 1, 2
+    )
+
 
 def test_compute_idex_l0_event_times(session, s3_client, events_client, setup_data):
     """Test compute_idex_l0_event_times."""
