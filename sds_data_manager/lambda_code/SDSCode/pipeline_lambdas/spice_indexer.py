@@ -4,6 +4,7 @@ import csv
 import json
 import logging
 import os
+import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -16,6 +17,7 @@ from ..database import database as db
 from ..database import models
 from ..pipeline_lambdas.indexer import get_file_ingestion_date
 from ..spice_utilities import download_from_s3, furnish_best_spice_file
+from .coverage_fill import fill_missing_coverage
 from .lambda_custom_events import IMAPLambdaPutEvent
 
 logger = logging.getLogger(__name__)
@@ -818,7 +820,43 @@ def lambda_handler(event, context):
 
     send_spice_event(spice_obj, s3_key)
 
+    if spice_obj.spice_metadata["type"] == "repoint":
+        fill_coverage_waiting_on_pointings(context)
+
     return {
         "statusCode": 200,
         "body": f"{s3_key} moved to EFS and indexed to table successfully",
     }
+
+
+# Seconds to leave for the rest of the Lambda after filling coverage, and the time
+# to spend when there's no Lambda context to ask (e.g. in tests).
+COVERAGE_FILL_SAFETY_MARGIN = 10
+COVERAGE_FILL_DEFAULT_SECONDS = 30
+
+
+def fill_coverage_waiting_on_pointings(context):
+    """Fill in coverage for rows that were waiting for a pointing.
+
+    Called after a new repoint file is indexed. Its row in ``repoint_files`` has to
+    be committed first: imap-data-access finds the newest repoint file through the
+    ``/repoint-table`` API. This never fails the indexing, and it stops when the
+    Lambda is about to run out of time. Rows it doesn't reach wait for the next
+    repoint file.
+
+    Parameters
+    ----------
+    context : LambdaContext
+        Used for the time left before the Lambda times out.
+    """
+    try:
+        remaining = context.get_remaining_time_in_millis() / 1000
+        budget = max(remaining - COVERAGE_FILL_SAFETY_MARGIN, 0)
+    except AttributeError:
+        budget = COVERAGE_FILL_DEFAULT_SECONDS
+    try:
+        fill_missing_coverage(
+            pointing_files_only=True, deadline=time.monotonic() + budget
+        )
+    except Exception:
+        logger.exception("Couldn't fill in coverage after the new repoint file")

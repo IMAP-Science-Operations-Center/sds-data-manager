@@ -320,6 +320,7 @@ def build_sds(
         layers=[db_lambda_layer, spice_lambda_layer],
         rds_security_group=rds_construct.rds_security_group,
         data_bucket=data_bucket.data_bucket,
+        data_access_url=general_data_access_url,
     )
 
     # I-ALiRT Stack
