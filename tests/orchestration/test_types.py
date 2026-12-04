@@ -1,14 +1,18 @@
 """Tests for classes in types.py."""
 
 from datetime import datetime, timezone
+from unittest.mock import Mock
 
 import pytest
+from dagster import (
+    AssetExecutionContext,
+)
 
 from sds_data_manager.orchestration.maps_utils import (
     _CADENCE_TYPES,
     FIRST_MAP_START_DATE,
 )
-from sds_data_manager.orchestration.types import MapWindow
+from sds_data_manager.orchestration.types import DependencyNode, MapWindow
 
 #### Test for BaseENAMapPartition class #####
 
@@ -46,3 +50,33 @@ def test_get_windows_since(cadence_str):
         # The start and end should always fall on the 25th of whatever month
         assert window.start.day == 25
         assert window.end.day == 25
+
+
+def test_get_materialized_partitions_ignores_missing_dynamic_partitions():
+    node = DependencyNode(source="lo", data_type="l1b", descriptor="goodtimes")
+
+    context = Mock(AssetExecutionContext)
+    context.instance.get_materialized_partitions.return_value = {
+        "stale_partition_key",
+        "fresh_partition_key",
+    }
+    context.instance.get_dynamic_partitions.return_value = [
+        "fresh_partition_key",
+        "unmaterialized_partition_key",
+    ]
+
+    materialized_partitions = node._get_materialized_partitions(context)
+
+    assert materialized_partitions == {"fresh_partition_key"}
+    context.instance.get_dynamic_partitions.assert_called_once_with(
+        "repoint_partitions"
+    )
+
+
+def test_get_materialized_partitions_works_for_asset_without_materializations():
+    node = DependencyNode(source="lo", data_type="l1b", descriptor="goodtimes")
+
+    context = Mock(AssetExecutionContext)
+    context.instance.get_materialized_partitions.return_value = set()
+    assert node._get_materialized_partitions(context) == set()
+    context.instance.get_dynamic_partitions.assert_not_called()

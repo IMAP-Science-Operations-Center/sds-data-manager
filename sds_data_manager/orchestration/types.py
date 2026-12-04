@@ -9,6 +9,7 @@ from dagster import (
     AssetExecutionContext,
     AssetKey,
     DagsterEventType,
+    DynamicPartitionsDefinition,
     EventRecordsFilter,
 )
 
@@ -351,6 +352,40 @@ class DependencyNode(Node):
                 f"{DATE_RANGE_OPTIONS} and be positive."
             )
 
+    def _get_materialized_partitions(
+        self,
+        context: AssetExecutionContext,
+    ) -> set[str]:
+        """Return a list of materialized (non-stale) partitions.
+
+        Excludes partitions whose materializations have been wiped.
+        Such partitions are retained by Dagster but not considered
+        part of the asset's dynamic partition set.
+        """
+        # Fetch a list of all partition keys that have EVER been materialized
+        asset_key = self.to_dagster_asset()
+        materialized_partitions = context.instance.get_materialized_partitions(
+            asset_key
+        )
+
+        if not materialized_partitions:
+            return set()
+
+        # Imported locally to avoid a circular import while imap_dagster builds defs.
+        from sds_data_manager.orchestration.imap_dagster import defs  # noqa: PLC0415
+
+        asset_graph = defs.get_repository_def().asset_graph
+        partitions_def = (
+            asset_graph.get(asset_key).partitions_def
+            if asset_graph.has(asset_key)
+            else None
+        )
+        if isinstance(partitions_def, DynamicPartitionsDefinition):
+            current = set(context.instance.get_dynamic_partitions(partitions_def.name))
+            materialized_partitions = materialized_partitions & current
+
+        return materialized_partitions
+
     def get_all_files_in_time_range(
         self,
         context: AssetExecutionContext,
@@ -360,10 +395,7 @@ class DependencyNode(Node):
         """Return the metadata of all assets between start_dt and end_dt."""
         metadata = []
 
-        # Fetch a list of all partition keys that have EVER been materialized
-        materialized_partitions = context.instance.get_materialized_partitions(
-            self.to_dagster_asset()
-        )
+        materialized_partitions = self._get_materialized_partitions(context)
 
         if not materialized_partitions:
             context.log.info(
@@ -375,9 +407,10 @@ class DependencyNode(Node):
 
         # Loop through the partitions to determine if they span the time range
         for partition in materialized_partitions:
-            partition_start, partition_end = (
-                dagster_utilities.parse_dates_from_partition_key(partition)
-            )
+            (
+                partition_start,
+                partition_end,
+            ) = dagster_utilities.parse_dates_from_partition_key(partition)
 
             if not partition_start or not partition_end:
                 continue
