@@ -352,15 +352,15 @@ class DependencyNode(Node):
                 f"{DATE_RANGE_OPTIONS} and be positive."
             )
 
-    def _get_materialized_partitions(
+    def get_materialized_partitions(
         self,
         context: AssetExecutionContext,
     ) -> set[str]:
-        """Return a list of materialized (non-stale) partitions.
+        """Return a set of materialized (non-stale) partitions.
 
-        Excludes partitions whose materializations have been wiped.
-        Such partitions are retained by Dagster but not considered
-        part of the asset's dynamic partition set.
+        Deleting a dynamic partition leaves its materialization events
+        behind, so this function drops any materialized partition keys
+        that are no longer in the asset's current dynamic partition set.
         """
         # Fetch a list of all partition keys that have EVER been materialized
         asset_key = self.to_dagster_asset()
@@ -395,7 +395,7 @@ class DependencyNode(Node):
         """Return the metadata of all assets between start_dt and end_dt."""
         metadata = []
 
-        materialized_partitions = self._get_materialized_partitions(context)
+        materialized_partitions = self.get_materialized_partitions(context)
 
         if not materialized_partitions:
             context.log.info(
@@ -435,9 +435,7 @@ class DependencyNode(Node):
     def get_all_files_by_repoint_numbers(self, context, target_repoints: list[int]):
         """Return all metadata of materialized assets for the list of repoints."""
         metadata = []
-        materialized_partitions = context.instance.get_materialized_partitions(
-            self.to_dagster_asset()
-        )
+        materialized_partitions = self.get_materialized_partitions(context)
 
         for partition in materialized_partitions:
             parts = partition.split("_")

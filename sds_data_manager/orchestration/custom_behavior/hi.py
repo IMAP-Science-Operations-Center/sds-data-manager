@@ -192,9 +192,7 @@ class HiGoodtimesJob(imap_job.IMAPJobHandler):
             Sorted list of repoint numbers that have data.
         """
         repoints = []
-        materialized_partitions = context.instance.get_materialized_partitions(
-            dependency.to_dagster_asset()
-        )
+        materialized_partitions = dependency.get_materialized_partitions(context)
         for m in materialized_partitions:
             parts = m.split("_")
             if "repoint" in parts[0]:
