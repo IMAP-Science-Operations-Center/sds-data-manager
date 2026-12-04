@@ -14,6 +14,21 @@ from sds_data_manager.lambda_code.SDSCode.database import database as db
 from sds_data_manager.lambda_code.SDSCode.database.models import Base
 
 
+@pytest.fixture(autouse=True)
+def repoint_lookup():
+    """Stop file coverage from looking up pointings through the real SDC API.
+
+    The indexers work out each file's coverage with imap-data-access, which looks
+    up the pointing of any file that covers one. Here every lookup finds nothing,
+    so such files get NULL coverage. A test that needs a pointing can set the
+    mock's ``return_value`` or ``side_effect`` to an ``imap_data_access.Repoint``.
+    """
+    with patch(
+        "imap_data_access.dependencies.coverage.repoint_query", return_value=None
+    ) as lookup:
+        yield lookup
+
+
 @contextmanager
 def in_memory_session(engine=None):
     """Yield an in-memory SQLite session with ``db.Session`` patched to it.

@@ -194,16 +194,35 @@ def build_sds(
         vpc=networking.vpc,
     )
 
+    account_name = sdc_stack.node.get_context("account_name")
+    # once we have the account_name, get that section out of cdk.json
+    account_config = sdc_stack.node.get_context(account_name)
+    domain_name = account_config.get("domain_name", "no-domain-set")
+    # https://api.imap-mission.com
+    # https://api.dev.imap-mission.com
+    # Append the /api-key so that these jobs are able to be authenticated
+    # to access the data and upload results as necessary.
+    general_data_access_url = f"https://api.{domain_name}"
+    api_key_data_access_url = f"{general_data_access_url}/api-key"
+
+    # The indexers work out each file's time coverage, which can mean looking up
+    # pointing times through this environment's SDC API, so they need subnets
+    # with internet access rather than the database's public subnets.
+    indexer_subnets = ec2.SubnetSelection(
+        subnet_type=ec2.SubnetType.PRIVATE_WITH_EGRESS
+    )
+
     indexer_lambda_construct.IndexerLambda(
         scope=sdc_stack,
         construct_id="IndexerLambda",
         code=lambda_code,
         db_secret_name=db_secret_name,
         vpc=networking.vpc,
-        vpc_subnets=rds_construct.rds_subnet_selection,
+        vpc_subnets=indexer_subnets,
         rds_security_group=rds_construct.rds_security_group,
         data_bucket=data_bucket.data_bucket,
         layers=[db_lambda_layer, spice_lambda_layer],
+        data_access_url=general_data_access_url,
     )
 
     indexer_lambda_construct.IDEXL0IndexerLambda(
@@ -211,9 +230,10 @@ def build_sds(
         construct_id="IDEXL0IndexerLambda",
         db_secret_name=db_secret_name,
         vpc=networking.vpc,
-        vpc_subnets=rds_construct.rds_subnet_selection,
+        vpc_subnets=indexer_subnets,
         rds_security_group=rds_construct.rds_security_group,
         data_bucket=data_bucket.data_bucket,
+        data_access_url=general_data_access_url,
     )
 
     monitoring_lambda_construct.MonitoringLambda(
@@ -266,17 +286,6 @@ def build_sds(
         layers=[db_lambda_layer, spice_lambda_layer],
         account_name=account_name,
     )
-
-    account_name = sdc_stack.node.get_context("account_name")
-    # once we have the account_name, get that section out of cdk.json
-    account_config = sdc_stack.node.get_context(account_name)
-    domain_name = account_config.get("domain_name", "no-domain-set")
-    # https://api.imap-mission.com
-    # https://api.dev.imap-mission.com
-    # Append the /api-key so that these jobs are able to be authenticated
-    # to access the data and upload results as necessary.
-    general_data_access_url = f"https://api.{domain_name}"
-    api_key_data_access_url = f"{general_data_access_url}/api-key"
 
     # Packet Downloader Lambda
     packet_downloader_lambda_construct.PacketDownloaderLambda(

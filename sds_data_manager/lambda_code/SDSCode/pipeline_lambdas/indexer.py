@@ -4,6 +4,7 @@ import json
 import logging
 import os
 from datetime import datetime
+from pathlib import Path
 
 import boto3
 import imap_data_access
@@ -13,6 +14,9 @@ from imap_data_access import (
     QuicklookFilePath,
     ReleaseFilePath,
     ScienceFilePath,
+)
+from imap_data_access.dependencies import (
+    nominal_coverage,
 )
 
 from ..database import database as db
@@ -192,26 +196,8 @@ def s3_event_handler(event):
     params["file_path"] = s3_filepath
     params["ingestion_date"] = get_file_ingestion_date(s3_filepath)
 
-    # Check quicklook first since it inherits from science file.
-    if isinstance(file_obj, QuicklookFilePath):
-        with db.Session() as session, session.begin():
-            session.add(models.QuicklookFiles(**params))
-        logger.info(
-            "Skipped sending event to batch starter for quicklook. "
-            "The file doesn't kick off any processing jobs."
-        )
-        return http_response(status_code=200, body="Success")
-
-    elif isinstance(file_obj, ScienceFilePath):
-        with db.Session() as session, session.begin():
-            science_file = models.ScienceFiles(**params)
-            session.add(science_file)
-            crid = None
-            science_file.crid = crid
-        logger.info("Wrote data to the ScienceFiles table")
-
     # Check ReleaseFilePath before AncillaryFilePath since it inherits from it.
-    elif isinstance(file_obj, ReleaseFilePath):
+    if isinstance(file_obj, ReleaseFilePath):
         if params.get("end_date"):
             params["end_date"] = datetime.strptime(params.pop("end_date"), "%Y%m%d")
         with db.Session() as session, session.begin():
@@ -223,11 +209,44 @@ def s3_event_handler(event):
         )
         return http_response(status_code=200, body="Success")
 
+    # Determine Coverage
+    coverage = {"nominal_coverage_start": None, "nominal_coverage_end": None}
+    try:
+        coverage_info = nominal_coverage(Path(filename).name)
+        # Found values from filename
+        coverage = {
+            "nominal_coverage_start": coverage_info.start,
+            "nominal_coverage_end": coverage_info.end,
+        }
+    except Exception as e:
+        logger.exception(f"Couldn't work out the coverage of {filename} due to {e!s}")
+
+    # Check quicklook first since it inherits from science file.
+    if isinstance(file_obj, QuicklookFilePath):
+        # Work out the coverage before opening a transaction: it can mean
+        # looking up a pointing through the SDC API.
+
+        with db.Session() as session, session.begin():
+            session.add(models.QuicklookFiles(**params, **coverage))
+        logger.info(
+            "Skipped sending event to batch starter for quicklook. "
+            "The file doesn't kick off any processing jobs."
+        )
+        return http_response(status_code=200, body="Success")
+
+    elif isinstance(file_obj, ScienceFilePath):
+        with db.Session() as session, session.begin():
+            science_file = models.ScienceFiles(**params, **coverage)
+            session.add(science_file)
+            crid = None
+            science_file.crid = crid
+        logger.info("Wrote data to the ScienceFiles table")
+
     elif isinstance(file_obj, AncillaryFilePath):
         if params.get("end_date"):
             params["end_date"] = datetime.strptime(params.pop("end_date"), "%Y%m%d")
         with db.Session() as session, session.begin():
-            session.add(models.AncillaryFiles(**params))
+            session.add(models.AncillaryFiles(**params, **coverage))
         logger.info("Wrote data to the AncillaryFiles table")
 
     # Send event from this lambda for Batch starter lambda

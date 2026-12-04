@@ -23,14 +23,18 @@ _TABLE_MODELS = {
     "quicklook": models.QuicklookFiles,
 }
 
+# Columns that can't be used as equality filters: an exact match on a timestamp
+# is almost never what's meant.
+_NOT_FILTERABLE = {"nominal_coverage_start", "nominal_coverage_end"}
+
 # Valid query parameters include...
-#   all table columns
+#   all table columns, except _NOT_FILTERABLE
 # + ingestion_start_date/ingestion_end_date,
 # + "end_date" for tables with a start_date but no end_date
 #   (science/quicklook have start_date only; ancillary has both, spice has neither).
 _VALID_PARAMETERS = {
     table: [
-        *model.__table__.c.keys(),
+        *(c for c in model.__table__.c.keys() if c not in _NOT_FILTERABLE),
         *(
             ["end_date"]
             if "start_date" in model.__table__.c and "end_date" not in model.__table__.c
@@ -187,7 +191,18 @@ def _format_search_results(search_results):
             # Convert to UTC and drop the timezone.
             ingestion = ingestion.astimezone(datetime.timezone.utc).replace(tzinfo=None)
         result["ingestion_date"] = ingestion.strftime("%Y%m%d %H:%M:%S")
+        # Coverage keeps its time of day, as an ISO 8601 timestamp in UTC.
+        for field in ("nominal_coverage_start", "nominal_coverage_end"):
+            if result.get(field) is not None:
+                result[field] = _utc_isoformat(result[field])
     return search_results
+
+
+def _utc_isoformat(value: datetime.datetime) -> str:
+    """Return a datetime as an ISO 8601 string in UTC, treating naive values as UTC."""
+    if value.tzinfo is None:
+        value = value.replace(tzinfo=datetime.timezone.utc)
+    return value.astimezone(datetime.timezone.utc).isoformat()
 
 
 def lambda_handler(event, context):

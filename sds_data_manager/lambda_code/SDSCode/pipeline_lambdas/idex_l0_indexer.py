@@ -37,6 +37,9 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 from imap_data_access import ImapFilePath, ScienceFilePath
+from imap_data_access.dependencies import (
+    nominal_coverage,
+)
 from imap_processing.idex.idex_constants import IDEX_10_DAY_RANGES_PATH, IDEXAPID
 from imap_processing.idex.idex_l0 import decom_packets
 from imap_processing.idex.idex_l1a import Scitype
@@ -84,9 +87,17 @@ def write_science_metadata_to_table(filename: str, s3_filepath: str) -> dict:
     params["start_date"] = datetime.strptime(params.pop("start_date"), "%Y%m%d")
     params["file_path"] = s3_filepath
     params["ingestion_date"] = get_file_ingestion_date(s3_filepath)
+    # Work out the coverage before opening a transaction: it can mean looking up
+    # a pointing through the SDC API.
+    coverage_info = nominal_coverage(Path(filename).name)
+    # Found values from filename
+    coverage = {
+        "nominal_coverage_start": coverage_info.start,
+        "nominal_coverage_end": coverage_info.end,
+    }
 
     with db.Session() as session, session.begin():
-        science_file = models.ScienceFiles(**params)
+        science_file = models.ScienceFiles(**params, **coverage)
         session.add(science_file)
         crid = None
         science_file.crid = crid

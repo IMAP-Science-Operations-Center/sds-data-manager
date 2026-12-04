@@ -1,8 +1,9 @@
 """Tests for the indexer lambda."""
 
-from datetime import datetime
+from datetime import datetime, timezone
 
-from imap_data_access import ScienceFilePath
+from imap_data_access import Repoint, ScienceFilePath
+from imap_data_access.io import IMAPDataAccessError
 
 from sds_data_manager.lambda_code.SDSCode.database import models
 from sds_data_manager.lambda_code.SDSCode.pipeline_lambdas import indexer
@@ -301,3 +302,114 @@ def test_idex_l0_event(session, s3_client, events_client):
         "be indexed in a separate "
         "lambda. See idex-l0-file-indexer lambda for details."
     )
+
+
+# File coverage (step 2c of the dependency-orchestration plan).
+
+
+def _index(s3_client, filepath):
+    """Put a file in the test bucket and index it."""
+    s3_client.put_object(Bucket="test-data-bucket", Key=filepath, Body=b"test")
+    event = {
+        "detail-type": "Object Created",
+        "source": "aws.s3",
+        "time": "2024-01-16T17:35:08Z",
+        "detail": {
+            "version": "0",
+            "bucket": {"name": "test-data-bucket"},
+            "object": {"key": filepath, "reason": "PutObject"},
+        },
+    }
+    return indexer.lambda_handler(event=event, context={})
+
+
+def _utc(value):
+    """Return a stored timestamp in UTC; SQLite drops the timezone."""
+    if value is None or value.tzinfo is not None:
+        return value
+    return value.replace(tzinfo=timezone.utc)
+
+
+def _coverage(row):
+    return _utc(row.nominal_coverage_start), _utc(row.nominal_coverage_end)
+
+
+def test_science_file_gets_its_days_coverage(session, s3_client, events_client):
+    """A daily file covers the UTC day of its start date."""
+    filepath = "imap/swe/l1b/2024/01/imap_swe_l1b_sci_20240101_v001.cdf"
+    assert _index(s3_client, filepath)["statusCode"] == 200
+
+    [row] = session.query(models.ScienceFiles).all()
+    assert _coverage(row) == (
+        datetime(2024, 1, 1, tzinfo=timezone.utc),
+        datetime(2024, 1, 2, tzinfo=timezone.utc),
+    )
+
+
+def test_ancillary_file_coverage(session, s3_client, events_client):
+    """An ancillary file with no end date is open-ended; a dated one isn't."""
+    open_ended = "imap/ancillary/swe/imap_swe_l1b-in-flight-cal_20240101_v001.cdf"
+    bounded = "imap/ancillary/swe/imap_swe_l1b-in-flight-cal_20240201_20240203_v001.cdf"
+    assert _index(s3_client, open_ended)["statusCode"] == 200
+    assert _index(s3_client, bounded)["statusCode"] == 200
+
+    rows = {row.file_path: row for row in session.query(models.AncillaryFiles)}
+    assert _coverage(rows[open_ended]) == (
+        datetime(2024, 1, 1, tzinfo=timezone.utc),
+        None,
+    )
+    # The end date is inclusive, so coverage ends at the following midnight.
+    assert _coverage(rows[bounded]) == (
+        datetime(2024, 2, 1, tzinfo=timezone.utc),
+        datetime(2024, 2, 4, tzinfo=timezone.utc),
+    )
+
+
+def test_unknown_pointing_leaves_coverage_null(
+    session, s3_client, events_client, repoint_lookup
+):
+    """A file whose pointing isn't in the repoint files yet is still indexed."""
+    filepath = (
+        "imap/ancillary/swe/imap_swe_l1b-in-flight-cal_20240101-repoint00002_v001.cdf"
+    )
+    assert _index(s3_client, filepath)["statusCode"] == 200
+
+    [row] = session.query(models.AncillaryFiles).all()
+    assert _coverage(row) == (None, None)
+    repoint_lookup.assert_called_with(2)
+
+
+def test_known_pointing_gives_its_window(
+    session, s3_client, events_client, repoint_lookup
+):
+    """A file for a pointing covers that pointing, to the second and beyond."""
+    pointing_start = datetime(2024, 1, 1, 1, 0, 12, 500000, tzinfo=timezone.utc)
+    pointing_end = datetime(2024, 1, 2, 0, 30, tzinfo=timezone.utc)
+    repoint_lookup.return_value = Repoint(
+        repoint_id=2,
+        repoint_start=datetime(2024, 1, 1, 0, 0, tzinfo=timezone.utc),
+        repoint_end=pointing_start,
+        pointing_start=pointing_start,
+        pointing_end=pointing_end,
+    )
+    filepath = (
+        "imap/ancillary/swe/imap_swe_l1b-in-flight-cal_20240101-repoint00002_v001.cdf"
+    )
+    assert _index(s3_client, filepath)["statusCode"] == 200
+
+    [row] = session.query(models.AncillaryFiles).all()
+    assert _coverage(row) == (pointing_start, pointing_end)
+
+
+def test_coverage_failure_does_not_fail_indexing(
+    session, s3_client, events_client, repoint_lookup
+):
+    """If the SDC API can't be reached, the file is indexed with NULL coverage."""
+    repoint_lookup.side_effect = IMAPDataAccessError("connection refused")
+    filepath = (
+        "imap/ancillary/swe/imap_swe_l1b-in-flight-cal_20240101-repoint00002_v001.cdf"
+    )
+    assert _index(s3_client, filepath)["statusCode"] == 200
+
+    [row] = session.query(models.AncillaryFiles).all()
+    assert _coverage(row) == (None, None)

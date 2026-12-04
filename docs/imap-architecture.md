@@ -97,8 +97,23 @@ Schema changes are managed with Alembic; migrations live in `alembic/versions/` 
 
 Tests under `tests/orchestration/` run against a real `postgres:15-alpine` container via `testcontainers` (so Docker is required). Most unit tests use in-memory SQLite (`tests/conftest.py`) with `moto` mocks for AWS, while `tests/integration/` targets live development AWS resources and is marked `network`.
 
+### File coverage
+
+`science_files`, `quicklook_files` and `ancillary_files` record the time span each file nominally covers, in `nominal_coverage_start` and `nominal_coverage_end`:
+
+- **Half-open and in UTC:** a file covers `[nominal_coverage_start, nominal_coverage_end)`.
+- **Nominal, not measured:** it's the file's processing window (a UTC day, a pointing, an IDEX 10-day window or an ENA map window), worked out from the file name. It isn't read from the data, and it isn't part of the file's identity: `start_date` still is.
+- **NULL means different things.** On science and quicklook rows, NULL means "not worked out yet". On an ancillary row, a NULL `nominal_coverage_end` with a `nominal_coverage_start` means the file states no end date, and that's permanent. A bounded ancillary file's `nominal_coverage_end` is the midnight after its inclusive `end_date`; the column isn't called `end_date` because ancillary files already use that name.
+- **Where it comes from:** `imap_data_access.dependencies.nominal_coverage()`, called by `SDSCode/utils/coverage.py::coverage_columns()`. It uses the producing job's partition from the dependency YAML. For a file that covers a pointing, it looks up the pointing's times in the SDC's repoint files through the SDC API.
+- **Who fills it:** the indexer and the IDEX L0 indexer, when they insert a row. Coverage never stops a file being indexed: if it can't be worked out (most often a pointing that hasn't ended yet), the row gets NULL coverage. The database synchronizer inserts rows with NULL coverage, because it runs without internet access. Filling NULL rows later, and backfilling rows from before these columns existed, are separate steps.
+- **Network:** because of the pointing lookups, both indexers run in `PRIVATE_WITH_EGRESS` subnets and get `IMAP_DATA_ACCESS_URL` for their own environment's API. imap-data-access's requests have no timeout yet, so an indexer without internet access would hang on a pointing file until the Lambda timed out.
+- **In `/query`:** results include `nominal_coverage_start` and `nominal_coverage_end` as ISO 8601 timestamps in UTC (for example `2025-11-07T03:12:00.421900+00:00`), or null. They aren't accepted as equality filters.
+
+Each of these rows also has `dependency_file` and `dependency_hash`: the dependency file, and its hash, of the job that made the file. They're NULL for files no job made, and stay NULL until the batch jobs pass them through the upload.
+
 **Relevant Files/Directories:**
 - `sds_data_manager/lambda_code/SDSCode/database/models.py`
+- `sds_data_manager/lambda_code/SDSCode/utils/coverage.py`
 - `sds_data_manager/constructs/database_construct.py`
 - `alembic/`
 
