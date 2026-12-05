@@ -12,7 +12,6 @@ import boto3
 import botocore
 import imap_data_access
 import numpy as np
-import pandas as pd
 import requests
 import spiceypy
 import xarray as xr
@@ -41,6 +40,10 @@ from imap_processing.spice.time import (
     met_to_utc,
     str_to_et,
 )
+from imap_processing.swapi.forward_model.response.calibration import (
+    SwapiResponseCalibration,
+)
+from imap_processing.swapi.swapi_utils import read_swapi_lut_table
 from imap_processing.utils import packet_file_to_datasets
 
 logger = logging.getLogger(__name__)
@@ -373,11 +376,35 @@ def process_algorithms(  # noqa: PLR0915
                 )
             elif instrument == "swapi":
                 logger.info("Processing SWAPI.")
-                download_path = get_ancillary(instrument, "esa-unit-conversion")
-                logger.info("swapi esa-unit-conversion: %s", download_path)
-                ancillary_files = {"swapi_esa-unit-conversion": download_path.name}
-                calibration_data = pd.read_csv(download_path)
-                result = process_func(combined, calibration_data)
+                swapi_paths = {}
+                ancillary_files = {}
+                for descriptor in [
+                    "esa-unit-conversion",
+                    "azimuthal-transmission",
+                    "central-effective-area",
+                    "passband-fit-coefficients",
+                    "efficiency-lut",
+                ]:
+                    path = get_ancillary(instrument, descriptor)
+                    logger.info("swapi %s: %s", descriptor, path)
+                    swapi_paths[descriptor] = path
+                    ancillary_files[f"swapi_{descriptor}"] = path.name
+                response_calibration = SwapiResponseCalibration.from_files(
+                    passband_fit_coefficients_path=swapi_paths[
+                        "passband-fit-coefficients"
+                    ],
+                    central_effective_area_path=swapi_paths["central-effective-area"],
+                    efficiency_path=swapi_paths["efficiency-lut"],
+                    azimuthal_transmission_path=swapi_paths["azimuthal-transmission"],
+                )
+                calibration_lut_table = read_swapi_lut_table(
+                    swapi_paths["esa-unit-conversion"]
+                )
+                result = process_func(
+                    combined,
+                    calibration_lut_table=calibration_lut_table,
+                    response_calibration=response_calibration,
+                )
             elif instrument == "hit":
                 logger.info("Processing HIT.")
                 ancillary_files = {}

@@ -21,7 +21,6 @@ from pathlib import Path
 import boto3
 import imap_data_access
 import numpy as np
-import pandas as pd
 import spiceypy
 import xarray as xr
 from ialirt_ssr_utils import (
@@ -48,6 +47,10 @@ from imap_processing.spice.time import (
     str_yyyymmdd_to_ttj2000ns,
     ttj2000ns_to_et,
 )
+from imap_processing.swapi.forward_model.response.calibration import (
+    SwapiResponseCalibration,
+)
+from imap_processing.swapi.swapi_utils import read_swapi_lut_table
 
 logger = logging.getLogger(__name__)
 logger.setLevel(logging.INFO)
@@ -373,12 +376,34 @@ def process_swapi(
 
     Notes
     -----
-    Same as realtime, except the ancillary file is chosen for the
+    Same as realtime, except the ancillary files are chosen for the
     day being processed.
     """
-    cal_path = get_ancillary("swapi", "esa-unit-conversion", day, download_dir)
-    result = process_swapi_ialirt(combined, pd.read_csv(cal_path))
-    return result, {"swapi_esa-unit-conversion": cal_path.name}
+    swapi_paths = {}
+    ancillary_files = {}
+    for descriptor in [
+        "esa-unit-conversion",
+        "azimuthal-transmission",
+        "central-effective-area",
+        "passband-fit-coefficients",
+        "efficiency-lut",
+    ]:
+        path = get_ancillary("swapi", descriptor, day, download_dir)
+        swapi_paths[descriptor] = path
+        ancillary_files[f"swapi_{descriptor}"] = path.name
+    response_calibration = SwapiResponseCalibration.from_files(
+        passband_fit_coefficients_path=swapi_paths["passband-fit-coefficients"],
+        central_effective_area_path=swapi_paths["central-effective-area"],
+        efficiency_path=swapi_paths["efficiency-lut"],
+        azimuthal_transmission_path=swapi_paths["azimuthal-transmission"],
+    )
+    calibration_lut_table = read_swapi_lut_table(swapi_paths["esa-unit-conversion"])
+    result = process_swapi_ialirt(
+        combined,
+        calibration_lut_table=calibration_lut_table,
+        response_calibration=response_calibration,
+    )
+    return result, ancillary_files
 
 
 def process_spacecraft_status(combined: xr.Dataset) -> list[dict]:
