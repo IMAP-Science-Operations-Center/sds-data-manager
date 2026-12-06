@@ -1659,14 +1659,14 @@ test = ["pytest", "pytest-cov"]
 
 [[package]]
 name = "imap-processing"
-version = "1.0.42"
+version = "1.0.43"
 description = "IMAP Science Operations Center Processing"
 optional = false
 python-versions = "<3.15,>=3.10"
 groups = ["layer-idex-processing", "layer-processing"]
 files = [
-    {file = "imap_processing-1.0.42-py3-none-any.whl", hash = "sha256:f982cbc5452737db7b06f08889633258de7a5ec185d44ccf9b3ae8c233afc5bf"},
-    {file = "imap_processing-1.0.42.tar.gz", hash = "sha256:45aa8eebb7d5518122d40f8e31e5ab34bc2c42b6e15278dd5a913f20d39e53a9"},
+    {file = "imap_processing-1.0.43-py3-none-any.whl", hash = "sha256:124f98c744611b1d02085105cf3f199075c5e8abd252c2f2e34660654e2eb2c8"},
+    {file = "imap_processing-1.0.43.tar.gz", hash = "sha256:2af57df0c41d1d4f95fb2daf1263f4897cf445e32424d7df0f4315a824d0db38"},
 ]
 
 [package.dependencies]
@@ -4924,4 +4924,4 @@ tool = ["alembic"]
 [metadata]
 lock-version = "2.1"
 python-versions = ">=3.11,<3.13"
-content-hash = "73d744de5a41929ee94b91c53c2d19e616839f1fff3d5ebd656ac81b2837a120"
+content-hash = "e6062d35f1e4875f6b965a6c063559ab880b152cee603d514a22ff6193a2802d"
