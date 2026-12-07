@@ -14,10 +14,64 @@ from sds_data_manager.orchestration.job_handler_registry import JobBuilderRegist
 HI_GOODTIMES_NUM_NEAREST_REPOINTS = 8
 
 
+def _repoint_number(partition_key: str) -> int | None:
+    """Return the repoint number of a repoint partition key, or None."""
+    match = re.match(r"repoint(\d+)(?:_|$)", partition_key)
+    return int(match.group(1)) if match else None
+
+
+def _nearest_pointing_count(dependency: types.DependencyNode) -> int | None:
+    """Return K from a dependency's ``["Knp",]`` date_range, or None."""
+    date_range = dependency.dependency_query_time_range
+    if not date_range or not date_range[0].endswith("np"):
+        return None
+    return int(date_range[0][:-2])
+
+
 @JobBuilderRegistry.register("hi", "l1b", "45sensor-goodtimes")
 @JobBuilderRegistry.register("hi", "l1b", "90sensor-goodtimes")
 class HiGoodtimesJob(imap_job.IMAPJobHandler):
     """Overriding parts of the Hi processing pipeline."""
+
+    def _target_partitions_for_event(
+        self,
+        context,
+        dependency: types.DependencyNode,
+        upstream_partition_key: str,
+        up_start,
+        up_end,
+        existing_target_partitions: set[str],
+    ) -> list[str]:
+        """Select the registered repoints N-K..N+K for a new DE at repoint N.
+
+        Goodtimes for a repoint reads the DE of its neighboring repoints, so a
+        new DE can complete the inputs of earlier and later repoints, not just
+        its own. K comes from the input's ``["Knp",]`` date_range. The window is
+        deliberately wide: the job itself waits for later DE and skips runs
+        whose inputs have not changed. Inputs without an ``np`` date_range
+        select partitions as the base handler does.
+        """
+        window = _nearest_pointing_count(dependency)
+        repoint = _repoint_number(upstream_partition_key)
+        if window is None or repoint is None:
+            return super()._target_partitions_for_event(
+                context,
+                dependency,
+                upstream_partition_key,
+                up_start,
+                up_end,
+                existing_target_partitions,
+            )
+
+        return sorted(
+            (
+                key
+                for key in existing_target_partitions
+                if (neighbor := _repoint_number(key)) is not None
+                and abs(neighbor - repoint) <= window
+            ),
+            key=_repoint_number,
+        )
 
     # Override this function from IMAPJobHandler
     def get_science_files_inputs(self, context, target_start, target_end):
