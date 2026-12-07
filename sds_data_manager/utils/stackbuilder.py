@@ -6,6 +6,7 @@ import imap_data_access
 from aws_cdk import App, Environment, Stack
 from aws_cdk import aws_certificatemanager as acm
 from aws_cdk import aws_ec2 as ec2
+from aws_cdk import aws_events as events
 from aws_cdk import aws_lambda as lambda_
 from aws_cdk import aws_rds as rds
 
@@ -368,7 +369,11 @@ def build_sds(
         scope=ialirt_stack,
         construct_id="IalirtArchive",
         ialirt_bucket=ialirt_bucket.ialirt_bucket,
-        data_table=ingest.data_table,
+        table=ingest.data_table,
+        function_name="ialirt-archive",
+        dockerfile="IAlirtCode/Dockerfile.archive",
+        prefix="archive/",
+        schedule=events.Schedule.cron(minute="0", hour="2"),
     )
 
     # I-ALiRT IOIS pointing schedule lambda
@@ -460,12 +465,25 @@ def build_sds(
     # SSR always reads prod data, since dev does not have the full history
     # of L0, ancillary and SPICE files.
     prod_domain_name = ialirt_ssr_stack.node.get_context("prod")["domain_name"]
-    ialirt_ssr_construct.IalirtSsrConstruct(
+    ialirt_ssr = ialirt_ssr_construct.IalirtSsrConstruct(
         scope=ialirt_ssr_stack,
         construct_id="IalirtSsrConstruct",
         account_name=account_name,
         vpc=networking.vpc,
         data_access_url=f"https://api.{prod_domain_name}",
+    )
+
+    # I-ALiRT SSR archive lambda (recorded CDFs). Runs daily after the SSR
+    # dispatch at 06:00 has had time to process the days it queued.
+    ialirt_archive_construct.IalirtArchiveConstruct(
+        scope=ialirt_ssr_stack,
+        construct_id="IalirtSsrArchive",
+        table=ialirt_ssr.ssr_table,
+        ialirt_bucket=ialirt_bucket.ialirt_bucket,
+        function_name="ialirt-ssr-archive",
+        dockerfile="IAlirtCode/Dockerfile.ssr_archive",
+        prefix="recorded_archive/",
+        schedule=events.Schedule.cron(minute="0", hour="12"),
     )
 
     reprocessing_tools_construct = instrument_lambdas.ReprocessingTools(
