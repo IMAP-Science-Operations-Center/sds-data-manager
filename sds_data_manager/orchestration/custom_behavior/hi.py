@@ -12,7 +12,7 @@ from sds_data_manager.lambda_code.SDSCode.database import models
 from sds_data_manager.orchestration import imap_job
 from sds_data_manager.orchestration.dagster_utilities import (
     get_all_files_by_repoint_numbers,
-    to_dagster_asset,
+    get_materialized_partitions,
 )
 from sds_data_manager.orchestration.job_handler_registry import JobBuilderRegistry
 
@@ -197,9 +197,7 @@ class HiGoodtimesJob(imap_job.IMAPJobHandler):
             Sorted list of repoint numbers that have data.
         """
         repoints = []
-        materialized_partitions = context.instance.get_materialized_partitions(
-            to_dagster_asset(dependency)
-        )
+        materialized_partitions = get_materialized_partitions(dependency, context)
         for m in materialized_partitions:
             parts = m.split("_")
             if "repoint" in parts[0]:

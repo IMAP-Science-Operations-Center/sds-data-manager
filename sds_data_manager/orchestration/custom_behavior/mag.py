@@ -10,6 +10,7 @@ from imap_data_access.dependencies import DependencyNode
 from sds_data_manager.orchestration import imap_job
 from sds_data_manager.orchestration.dagster_utilities import (
     get_all_files_in_time_range,
+    get_materialized_partitions,
     parse_dates_from_partition_key,
     to_dagster_asset,
 )
@@ -106,15 +107,14 @@ class MagL1CJob(imap_job.IMAPJobHandler):
         # Nothing in flight does not mean nothing is coming: the kickoff
         # sensor requests day N-1's run only on a tick after its L1B lands.
         # The materializations decide whether an L1C is still expected.
-        own_asset = to_dagster_asset(self.job_config.outputs[0])
-        materialized_l1c = context.instance.get_materialized_partitions(own_asset)
-        if set(materialized_l1c).intersection(previous_day_keys):
+        materialized_l1c = get_materialized_partitions(
+            self.job_config.outputs[0], context
+        )
+        if materialized_l1c.intersection(previous_day_keys):
             return False  # a previous-day L1C exists; it will be delivered
 
         if not any(
-            set(
-                context.instance.get_materialized_partitions(to_dagster_asset(dep))
-            ).intersection(previous_day_keys)
+            get_materialized_partitions(dep, context).intersection(previous_day_keys)
             for dep in self.job_config.science_inputs
         ):
             return False  # the previous day has no L1B data: nothing to wait for

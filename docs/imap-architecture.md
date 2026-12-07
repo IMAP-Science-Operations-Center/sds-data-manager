@@ -70,11 +70,20 @@ SPICE input, with `data_type: spice` and `source: thruster`. imap_processing the
 and has to read them itself; furnishing one is harmless, since SPICE loads it as a text kernel with no data. Spin files
 keep their own `data_type: spin`, and jobs receive them as a `SpinInput`.
 
+Jobs resolve a spin input through the same metakernel query, in process (`spice.get_upstream_dependency_inputs_spin`),
+over the partition's exact window. A required spin input sets `require_coverage`, so any gap over the seam tolerance, or
+any gap at either edge of the window, skips the job (`MissingDependenciesError`) until a later spin delivery fills it. A
+daily job therefore needs spin past both midnights. An optional spin input gets whatever spin files exist. The kickoff
+sensor triggers spin consumers from new `spice_files` rows with kernel type `spin`.
+
+The query window is converted from UTC to ephemeris time in orchestration (`spice._seconds_since_j2000`) without
+furnishing a leapseconds kernel: it adds a fixed 5 s (`_LEAP_SECONDS_SINCE_J2000`), the leap seconds since J2000, which
+holds for every time after 2016 and would need updating if a new leap second were ever scheduled.
+
 **Relevant Files/Directories:**
 - `sds_data_manager/lambda_code/SDSCode/spice_utilities.py`
 - `sds_data_manager/orchestration/repoint_file.py`
 - `sds_data_manager/orchestration/spice.py`
-- `sds_data_manager/orchestration/spin.py`
 
 ## AWS Pipeline (Ingest & Event Flow)
 
@@ -147,9 +156,9 @@ Jobs and assets are **not** hand-written per data product — they are generated
 3. `imap_dagster.py` (the entrypoint that builds `defs`) walks every config key, sends jobs to `JobBuilderRegistry` and unproduced inputs to `FileBuilderRegistry`, then assembles the assets and sensors.
 4. The registries return the default handler — `imap_job.py::IMAPJobHandler` or `imap_file.py::IMAPScienceFileHandler` — unless a subclass in `custom_behavior/` registered itself for that key via `@JobBuilderRegistry.register(source, data_type, descriptor)` (or `register_descriptor_pattern`). `imap_dagster.load_all_builders()` imports every `custom_behavior/` module at import time so those decorators fire.
 
-**To change behavior for one product, subclass the handler in `custom_behavior/` and register it — do not special-case inside the generic handler.** Existing examples: `mag.py`, `hi.py`, `idex.py`, `spacecraft.py`, `l3_jobs.py`, `l2_map_jobs.py`.
+**To change behavior for one product, subclass the handler in `custom_behavior/` and register it — do not special-case inside the generic handler.** Existing examples: `mag.py`, `hi.py`, `idex.py`, `spacecraft.py`, `l3_jobs.py`, `map_jobs.py`.
 
-**The dependency YAML, the node types and the YAML reader all live in `imap-data-access`, which knows nothing about Dagster.** Changing a job's dependencies, outputs, partition or major version is a pull request to `imap-data-access`, plus a release and a bump of the `imap-data-access` pin in this repository's `pyproject.toml`; editing YAML here has no effect. `imap-data-access`'s CI validates the YAML (major versions never decrease, and outputs sharing a descriptor share a major version). On deploy, `deploy.yml` runs `scripts/dependency/reprocess_jobs_for_major_version_bump.py` with a checkout of the last deployed commit; it reads that commit's YAML from the `imap-data-access` pinned in its `poetry.lock` and requests reprocessing for jobs whose output major version went up. The IDEX 10-day window CSV ships with `imap-data-access` too (`IDEX_10_DAY_RANGES_PATH`). Anything that connects a node to Dagster goes in `dagster_utilities.py` as a function that takes the node: `to_dagster_name(node)`, `to_dagster_asset(node)`, `get_all_files_in_time_range(node, ...)` and `get_all_files_by_repoint_numbers(node, ...)`. `imap_data_access.dependencies.SPICE_SOURCES` copies `KernelCollection().file_types` from `spice_utilities.py`, so a new SPICE type has to be added to both; `tests/orchestration/test_dependency.py` checks that they match.
+**The dependency YAML, the node types and the YAML reader all live in `imap-data-access`, which knows nothing about Dagster.** Changing a job's dependencies, outputs, partition or major version is a pull request to `imap-data-access`, plus a release and a bump of the `imap-data-access` pin in this repository's `pyproject.toml`; editing YAML here has no effect. `imap-data-access`'s CI validates the YAML (major versions never decrease, and outputs sharing a descriptor share a major version). On deploy, `deploy.yml` runs `scripts/dependency/reprocess_jobs_for_major_version_bump.py` with a checkout of the last deployed commit; it reads that commit's YAML from the `imap-data-access` pinned in its `poetry.lock` and requests reprocessing for jobs whose output major version went up. The IDEX 10-day window CSV ships with `imap-data-access` too (`IDEX_10_DAY_RANGES_PATH`). Anything that connects a node to Dagster goes in `dagster_utilities.py` as a function that takes the node: `to_dagster_name(node)`, `to_dagster_asset(node)`, `get_materialized_partitions(node, context)` (which drops partitions deleted from a dynamic partition set), `get_all_files_in_time_range(node, ...)` and `get_all_files_by_repoint_numbers(node, ...)`. `imap_data_access.dependencies.SPICE_SOURCES` copies `KernelCollection().file_types` from `spice_utilities.py`, so a new SPICE type has to be added to both; `tests/orchestration/test_dependency.py` checks that they match.
 
 ### Runtime model
 

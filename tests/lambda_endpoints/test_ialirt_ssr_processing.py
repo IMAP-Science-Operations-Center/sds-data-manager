@@ -562,23 +562,38 @@ def test_process_codice_hi(mock_process_codice, mock_ancillary):
 
 
 @patch(f"{MODULE}.get_ancillary", side_effect=mock_get_ancillary)
-@patch(f"{MODULE}.pd.read_csv")
+@patch(f"{MODULE}.SwapiResponseCalibration.from_files")
+@patch(f"{MODULE}.read_swapi_lut_table")
 @patch(f"{MODULE}.process_swapi_ialirt")
-def test_process_swapi(mock_process_swapi, mock_read_csv, mock_ancillary):
-    """Test that SWAPI uses the unit conversion file for the day."""
+def test_process_swapi(
+    mock_process_swapi, mock_read_lut, mock_from_files, mock_ancillary
+):
+    """Test that SWAPI uses the calibration files for the day."""
     mock_process_swapi.return_value = [{"met_in_utc": "2026-10-08T12:00:00"}]
+    day = datetime(2026, 10, 8)
 
     result, ancillary_files = process_swapi(
         MagicMock(),
-        datetime(2026, 10, 8),
+        day,
         Path("/tmp"),  # noqa: S108
     )
 
     assert result == mock_process_swapi.return_value
     assert ancillary_files == {
-        "swapi_esa-unit-conversion": "imap_swapi_esa-unit-conversion.cdf"
+        "swapi_esa-unit-conversion": "imap_swapi_esa-unit-conversion.cdf",
+        "swapi_azimuthal-transmission": "imap_swapi_azimuthal-transmission.cdf",
+        "swapi_central-effective-area": "imap_swapi_central-effective-area.cdf",
+        "swapi_passband-fit-coefficients": "imap_swapi_passband-fit-coefficients.cdf",
+        "swapi_efficiency-lut": "imap_swapi_efficiency-lut.cdf",
     }
-    mock_read_csv.assert_called_once_with(Path("imap_swapi_esa-unit-conversion.cdf"))
+    assert all(call.args[2] == day for call in mock_ancillary.call_args_list)
+    mock_read_lut.assert_called_once_with(Path("imap_swapi_esa-unit-conversion.cdf"))
+    mock_from_files.assert_called_once_with(
+        passband_fit_coefficients_path=Path("imap_swapi_passband-fit-coefficients.cdf"),
+        central_effective_area_path=Path("imap_swapi_central-effective-area.cdf"),
+        efficiency_path=Path("imap_swapi_efficiency-lut.cdf"),
+        azimuthal_transmission_path=Path("imap_swapi_azimuthal-transmission.cdf"),
+    )
 
 
 @pytest.fixture

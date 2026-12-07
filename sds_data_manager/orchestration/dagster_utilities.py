@@ -25,6 +25,34 @@ def to_dagster_asset(node: Node) -> AssetKey:
     return AssetKey(to_dagster_name(node))
 
 
+def get_materialized_partitions(node: Node, context: AssetExecutionContext) -> set[str]:
+    """Return the partitions of a node's asset that are materialized and not stale.
+
+    Deleting a dynamic partition leaves its materialization events behind, so this
+    drops any materialized partition key that is no longer in the asset's current
+    dynamic partition set.
+    """
+    # Every partition key that has EVER been materialized
+    asset_key = to_dagster_asset(node)
+    materialized_partitions = context.instance.get_materialized_partitions(asset_key)
+    if not materialized_partitions:
+        return set()
+
+    # Imported locally to avoid a circular import while imap_dagster builds defs.
+    from sds_data_manager.orchestration.imap_dagster import defs  # noqa: PLC0415
+
+    asset_graph = defs.get_repository_def().asset_graph
+    partitions_def = (
+        asset_graph.get(asset_key).partitions_def
+        if asset_graph.has(asset_key)
+        else None
+    )
+    if isinstance(partitions_def, DynamicPartitionsDefinition):
+        current = set(context.instance.get_dynamic_partitions(partitions_def.name))
+        materialized_partitions = materialized_partitions & current
+    return materialized_partitions
+
+
 def get_all_files_in_time_range(
     node: Node,
     context: AssetExecutionContext,
@@ -38,10 +66,7 @@ def get_all_files_in_time_range(
     """
     metadata = []
 
-    # Fetch a list of all partition keys that have EVER been materialized
-    materialized_partitions = context.instance.get_materialized_partitions(
-        to_dagster_asset(node)
-    )
+    materialized_partitions = get_materialized_partitions(node, context)
 
     if not materialized_partitions:
         context.log.info(
@@ -81,9 +106,7 @@ def get_all_files_by_repoint_numbers(
 ) -> list:
     """Return the materialization metadata of a node's partitions for some repoints."""
     metadata = []
-    materialized_partitions = context.instance.get_materialized_partitions(
-        to_dagster_asset(node)
-    )
+    materialized_partitions = get_materialized_partitions(node, context)
 
     for partition in materialized_partitions:
         parts = partition.split("_")
