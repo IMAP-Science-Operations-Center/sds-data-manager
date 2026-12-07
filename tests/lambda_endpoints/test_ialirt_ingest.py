@@ -362,7 +362,10 @@ def test_insert_formatted_data(
     return_value=12345.0,
 )
 @patch("sds_data_manager.lambda_code.IAlirtCode.ialirt_ingest.load_cdf")
-@patch("sds_data_manager.lambda_code.IAlirtCode.ialirt_ingest.pd.read_csv")
+@patch(
+    "sds_data_manager.lambda_code.IAlirtCode.ialirt_ingest.SwapiResponseCalibration.from_files"
+)
+@patch("sds_data_manager.lambda_code.IAlirtCode.ialirt_ingest.read_swapi_lut_table")
 @patch("sds_data_manager.lambda_code.IAlirtCode.ialirt_ingest.get_ancillary")
 @patch("sds_data_manager.lambda_code.IAlirtCode.ialirt_ingest.process_hit")
 @patch("sds_data_manager.lambda_code.IAlirtCode.ialirt_ingest.process_packet")
@@ -376,7 +379,8 @@ def test_process_algorithms(
     mock_packet,
     mock_hit,
     mock_get_ancillary,
-    mock_read_csv,
+    mock_read_swapi_lut_table,
+    mock_swapi_calibration,
     mock_load_cdf,
     mock_str_to_et,
     mock_et_to_ttj2000ns,
@@ -387,7 +391,7 @@ def test_process_algorithms(
     data_table = setup_data_table["data_table"]
 
     mock_load_cdf.return_value = {"mock": "calibration data"}
-    mock_read_csv.return_value = pd.DataFrame({"mock": [1.23]})
+    mock_read_swapi_lut_table.return_value = pd.DataFrame({"mock": [1.23]})
     mock_get_ancillary.return_value = Path(
         "/mock/imap_mag_l1b-calibration_20250101_v002.cdf"
     )
