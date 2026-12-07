@@ -3,9 +3,10 @@
 import datetime
 import json
 import logging
+import re
 from enum import StrEnum
 
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 
 from ..api_lambdas.utils import build_latest_version_query, is_authenticated_user
 from ..database import database as db
@@ -27,11 +28,16 @@ _TABLE_MODELS = {
 # is almost never what's meant.
 _NOT_FILTERABLE = {"nominal_coverage_start", "nominal_coverage_end"}
 
+# Parameters that select files whose nominal coverage overlaps a time range, for the
+# tables that record coverage (science, quicklook and ancillary).
+_OVERLAP_PARAMETERS = ("overlap_start", "overlap_end")
+
 # Valid query parameters include...
 #   all table columns, except _NOT_FILTERABLE
 # + ingestion_start_date/ingestion_end_date,
 # + "end_date" for tables with a start_date but no end_date
 #   (science/quicklook have start_date only; ancillary has both, spice has neither).
+# + overlap_start/overlap_end for tables that record nominal coverage
 _VALID_PARAMETERS = {
     table: [
         *(c for c in model.__table__.c.keys() if c not in _NOT_FILTERABLE),
@@ -42,6 +48,7 @@ _VALID_PARAMETERS = {
         ),
         "ingestion_start_date",
         "ingestion_end_date",
+        *(_OVERLAP_PARAMETERS if "nominal_coverage_start" in model.__table__.c else []),
     ]
     for table, model in _TABLE_MODELS.items()
 }
@@ -146,11 +153,13 @@ def _filter_condition(cols, param, value):
 
     """
     match param:
+        # start_date and end_date filter on the file's start_date for now. The plan
+        # is for them to select by nominal coverage, replacing overlap_start and
+        # overlap_end: see "Planned: start_date and end_date will select by
+        # coverage" in docs/imap-architecture.md.
         case "start_date":
             return cols.start_date >= datetime.datetime.strptime(value, "%Y%m%d")
         case "end_date":
-            # TODO: Need to discuss as a team how to handle date queries. For now,
-            # the date queries will only look at the file start_date.
             return cols.start_date <= datetime.datetime.strptime(value, "%Y%m%d")
         case "ingestion_start_date":
             return func.date(cols.ingestion_date) >= (
@@ -162,6 +171,71 @@ def _filter_condition(cols, param, value):
             )
         case _:
             return cols[param] == value
+
+
+def _parse_overlap_time(param: str, value: str) -> datetime.datetime:
+    """Parse an overlap_start or overlap_end value into a UTC datetime.
+
+    Accepts a ``YYYYMMDD`` date, meaning midnight UTC, or an ISO 8601 timestamp.
+    A timestamp without a UTC offset is taken to be UTC.
+
+    Raises
+    ------
+    ValueError
+        If the value is neither, with a message for the caller.
+    """
+    if re.fullmatch(r"\d{8}", value):
+        parsed = datetime.datetime.strptime(value, "%Y%m%d")
+    else:
+        # An unencoded "+" in a URL arrives as a space, e.g. "...T03:00:00 00:00".
+        value = re.sub(r" (\d{2}:?\d{2})$", r"+\1", value)
+        try:
+            parsed = datetime.datetime.fromisoformat(value)
+        except ValueError:
+            raise ValueError(
+                f"Invalid {param} '{value}'. Use a YYYYMMDD date or an ISO 8601 "
+                "timestamp, e.g. 2025-11-07T03:00:00Z."
+            ) from None
+    if parsed.tzinfo is None:
+        return parsed.replace(tzinfo=datetime.UTC)
+    return parsed.astimezone(datetime.UTC)
+
+
+def _overlap_filters(cols, query_params: dict) -> list:
+    """Return the filters for overlap_start and overlap_end, if either is given.
+
+    A file matches when its nominal coverage ``[nominal_coverage_start,
+    nominal_coverage_end)`` overlaps ``[overlap_start, overlap_end)``. A NULL
+    ``nominal_coverage_end`` (an open-ended ancillary file) has no end, and a row
+    whose ``nominal_coverage_start`` is NULL (not worked out yet) never matches.
+
+    Raises
+    ------
+    ValueError
+        If a value can't be parsed, or overlap_start isn't before overlap_end.
+    """
+    bounds = {
+        param: _parse_overlap_time(param, query_params[param])
+        for param in _OVERLAP_PARAMETERS
+        if param in query_params
+    }
+    if not bounds:
+        return []
+    start, end = bounds.get("overlap_start"), bounds.get("overlap_end")
+    if start is not None and end is not None and start >= end:
+        raise ValueError("overlap_start must be before overlap_end.")
+
+    filters = [cols.nominal_coverage_start.is_not(None)]
+    if end is not None:
+        filters.append(cols.nominal_coverage_start < end)
+    if start is not None:
+        filters.append(
+            or_(
+                cols.nominal_coverage_end > start,
+                cols.nominal_coverage_end.is_(None),
+            )
+        )
+    return filters
 
 
 def _format_search_results(search_results):
@@ -269,7 +343,13 @@ def lambda_handler(event, context):
                 "{query_table}, valid options are: {valid_parameters}"
             )
             return response
+        if param in _OVERLAP_PARAMETERS:
+            continue  # handled together, below
         filters.append(_filter_condition(table_columns, param, value))
+    try:
+        filters.extend(_overlap_filters(table_columns, query_params))
+    except ValueError as error:
+        return {"statusCode": 400, "body": json.dumps(str(error))}
 
     # if not authenticated, restrict to released only
     authenticated = is_authenticated_user(event)

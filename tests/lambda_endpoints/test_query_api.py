@@ -674,3 +674,175 @@ def test_dependency_hash_is_an_equality_filter(session):
 
     assert returned_query["statusCode"] == 200
     assert json.loads(returned_query["body"]) == []
+
+
+# Overlap filter on nominal coverage (step 2f of the dependency-orchestration plan)
+
+UTC = datetime.UTC
+DAILY = "imap/hi/l1b/imap_hi_l1b_45sensor-de_20251107_v001.cdf"
+REPOINT = "imap/hi/l1b/imap_hi_l1b_45sensor-de_20251107-repoint00123_v001.cdf"
+NO_COVERAGE = "imap/hi/l1b/imap_hi_l1b_45sensor-de_20251109_v001.cdf"
+OPEN_ENDED = "imap/ancillary/hi/imap_hi_cal_20251101_v001.csv"
+BOUNDED = "imap/ancillary/hi/imap_hi_cal_20251101_20251103_v001.csv"
+
+
+def _science_with_coverage(file_path, start, end, repointing=None):
+    return models.ScienceFiles(
+        file_path=file_path,
+        instrument="hi",
+        data_level="l1b",
+        descriptor="45sensor-de",
+        start_date=datetime.datetime(2025, 11, 7),
+        repointing=repointing,
+        major_version=1,
+        minor_version=1,
+        extension="cdf",
+        ingestion_date=datetime.datetime(2025, 11, 10, tzinfo=UTC),
+        released=True,
+        nominal_coverage_start=start,
+        nominal_coverage_end=end,
+    )
+
+
+def _ancillary_with_coverage(file_path, start, end):
+    return models.AncillaryFiles(
+        file_path=file_path,
+        instrument="hi",
+        descriptor="cal",
+        start_date=datetime.datetime(2025, 11, 1),
+        version="v001",
+        extension="csv",
+        ingestion_date=datetime.datetime(2025, 11, 10, tzinfo=UTC),
+        released=True,
+        nominal_coverage_start=start,
+        nominal_coverage_end=end,
+    )
+
+
+@pytest.fixture
+def coverage_rows(session):
+    """Files with daily, pointing, open-ended, bounded and missing coverage."""
+    session.add_all(
+        [
+            _science_with_coverage(
+                DAILY,
+                datetime.datetime(2025, 11, 7, tzinfo=UTC),
+                datetime.datetime(2025, 11, 8, tzinfo=UTC),
+            ),
+            _science_with_coverage(
+                REPOINT,
+                datetime.datetime(2025, 11, 7, 3, 12, 0, 421900, tzinfo=UTC),
+                datetime.datetime(2025, 11, 8, 2, 50, tzinfo=UTC),
+                repointing=123,
+            ),
+            _science_with_coverage(NO_COVERAGE, None, None),
+            _ancillary_with_coverage(
+                OPEN_ENDED, datetime.datetime(2025, 11, 1, tzinfo=UTC), None
+            ),
+            _ancillary_with_coverage(
+                BOUNDED,
+                datetime.datetime(2025, 11, 1, tzinfo=UTC),
+                datetime.datetime(2025, 11, 4, tzinfo=UTC),
+            ),
+        ]
+    )
+    session.commit()
+    return session
+
+
+def _paths(params):
+    response = query_api.lambda_handler(
+        event={"queryStringParameters": params}, context={}
+    )
+    assert response["statusCode"] == 200, response["body"]
+    return sorted(row["file_path"] for row in json.loads(response["body"]))
+
+
+@pytest.mark.parametrize(
+    ("params", "expected"),
+    [
+        # Inside both files' coverage
+        (
+            {"overlap_start": "2025-11-07T12:00:00Z", "overlap_end": "20251108"},
+            [DAILY, REPOINT],
+        ),
+        # The daily file ends exactly at midnight: half-open, so no overlap
+        (
+            {"overlap_start": "20251108", "overlap_end": "2025-11-08T01:00:00Z"},
+            [REPOINT],
+        ),
+        # Ending exactly when coverage starts isn't an overlap either
+        ({"overlap_end": "20251107"}, []),
+        # Before the pointing starts, to the sub-second
+        (
+            {
+                "overlap_start": "2025-11-07T03:00:00Z",
+                "overlap_end": "2025-11-07T03:12:00.421900Z",
+            },
+            [DAILY],
+        ),
+        # overlap_start alone: anything still going on after it
+        ({"overlap_start": "2025-11-08T02:00:00+00:00"}, [REPOINT]),
+        # An unencoded "+" in the offset arrives as a space
+        ({"overlap_start": "2025-11-08T02:00:00 00:00"}, [REPOINT]),
+        # A row whose coverage isn't worked out yet never matches
+        ({"overlap_start": "20251101", "overlap_end": "20251201"}, [DAILY, REPOINT]),
+    ],
+)
+def test_overlap_filter_on_science(coverage_rows, params, expected):
+    """Files match when their coverage overlaps [overlap_start, overlap_end)."""
+    assert _paths(params) == sorted(expected)
+
+
+def test_overlap_filter_on_ancillary(coverage_rows):
+    """An open-ended ancillary file overlaps everything after its start."""
+    later = {"table": "ancillary", "overlap_start": "20260101"}
+    assert _paths(later) == [OPEN_ENDED]
+    early = {"table": "ancillary", "overlap_end": "2025-11-02T00:00:00Z"}
+    assert _paths(early) == [BOUNDED, OPEN_ENDED]
+
+
+def test_overlap_filter_combines_with_other_filters(coverage_rows):
+    """The overlap filter is ANDed with the other parameters."""
+    params = {
+        "overlap_start": "20251107",
+        "overlap_end": "20251108",
+        "repointing": "123",
+    }
+    assert _paths(params) == [REPOINT]
+
+
+@pytest.mark.parametrize(
+    ("params", "message"),
+    [
+        ({"overlap_start": "yesterday"}, "Invalid overlap_start 'yesterday'"),
+        ({"overlap_end": "2025-13-01"}, "Invalid overlap_end"),
+        (
+            {"overlap_start": "20251108", "overlap_end": "20251107"},
+            "overlap_start must be before overlap_end",
+        ),
+        (
+            {"overlap_start": "20251108", "overlap_end": "20251108"},
+            "overlap_start must be before overlap_end",
+        ),
+    ],
+)
+def test_overlap_filter_rejects_bad_values(coverage_rows, params, message):
+    """A bad value is a 400 that says what's wrong."""
+    response = query_api.lambda_handler(
+        event={"queryStringParameters": params}, context={}
+    )
+    assert response["statusCode"] == 400
+    assert message in response["body"]
+
+
+def test_overlap_filter_not_for_spice(session):
+    """SPICE files have measured coverage instead; the filter isn't offered."""
+    response = query_api.lambda_handler(
+        event={
+            "queryStringParameters": {"table": "spice", "overlap_start": "20251107"}
+        },
+        context={},
+    )
+    assert response["statusCode"] == 400
+    assert param_not_valid_in_response(response["body"], "overlap_start", "spice")
