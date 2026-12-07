@@ -203,10 +203,11 @@ class SdpDatabase(Construct):
         )
 
         # Grant read permissions for SPICE kernel files since the synchronizer
-        # lambda downloads kernels to extract metadata for database updates.
+        # lambda downloads kernels to extract metadata for database updates. It
+        # also reads the released tag of science files it adds back.
         s3_list_policy = iam.PolicyStatement(
             effect=iam.Effect.ALLOW,
-            actions=["s3:ListBucket", "s3:GetObject"],
+            actions=["s3:ListBucket", "s3:GetObject", "s3:GetObjectTagging"],
             resources=[f"{data_bucket.bucket_arn}/*", f"{data_bucket.bucket_arn}"],
         )
 

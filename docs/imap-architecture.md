@@ -93,6 +93,8 @@ keep their own `data_type: spin`, and jobs receive them as a `SpinInput`.
 PostgreSQL in AWS, modeled with SQLAlchemy in `sds_data_manager/lambda_code/SDSCode/database/models.py`:
 `ScienceFiles`, `QuicklookFiles`, `SPICEFiles`, `AncillaryFiles`, `ReleaseFiles`, `SpinFiles`, `RepointFiles`, `SmallForcesFile`, `PointingTable`, `ProcessingJob`, `IDEXL0Files`, and `Version`.
 
+The `db-synchronizer` Lambda (`database/synchronizer.py`) repairs the file tables from the data bucket. It adds a row for every file under `imap/` that has none, and deletes every row whose file isn't in S3. It's a dry run unless invoked with `{"dry_run": false}`, and it refuses to change anything if the S3 listing is empty. It restores a science file as released when its S3 object has the `released=true` tag; read [Released Tags in S3](public-releases.md#released-tags-in-s3) before running it for real.
+
 Schema changes are managed with Alembic; migrations live in `alembic/versions/` and `alembic/env.py` requires `DATABASE_URL` to be set in the environment. `alembic/versions/*.py` is exempt from all ruff rules.
 
 Tests under `tests/orchestration/` run against a real `postgres:15-alpine` container via `testcontainers` (so Docker is required). Most unit tests use in-memory SQLite (`tests/conftest.py`) with `moto` mocks for AWS, while `tests/integration/` targets live development AWS resources and is marked `network`.
@@ -104,16 +106,31 @@ Tests under `tests/orchestration/` run against a real `postgres:15-alpine` conta
 - **Half-open and in UTC:** a file covers `[nominal_coverage_start, nominal_coverage_end)`.
 - **Nominal, not measured:** it's the file's processing window (a UTC day, a pointing, an IDEX 10-day window or an ENA map window), worked out from the file name. It isn't read from the data, and it isn't part of the file's identity: `start_date` still is.
 - **NULL means different things.** On science and quicklook rows, NULL means "not worked out yet". On an ancillary row, a NULL `nominal_coverage_end` with a `nominal_coverage_start` means the file states no end date, and that's permanent. A bounded ancillary file's `nominal_coverage_end` is the midnight after its inclusive `end_date`; the column isn't called `end_date` because ancillary files already use that name.
-- **Where it comes from:** `imap_data_access.dependencies.nominal_coverage()`, called by `SDSCode/utils/coverage.py::coverage_columns()`. It uses the producing job's partition from the dependency YAML. For a file that covers a pointing, it looks up the pointing's times in the SDC's repoint files through the SDC API.
-- **Who fills it:** the indexer and the IDEX L0 indexer, when they insert a row. Coverage never stops a file being indexed: if it can't be worked out (most often a pointing that hasn't ended yet), the row gets NULL coverage. The database synchronizer inserts rows with NULL coverage, because it runs without internet access. Filling NULL rows later, and backfilling rows from before these columns existed, are separate steps.
-- **Network:** because of the pointing lookups, both indexers run in `PRIVATE_WITH_EGRESS` subnets and get `IMAP_DATA_ACCESS_URL` for their own environment's API. imap-data-access's requests have no timeout yet, so an indexer without internet access would hang on a pointing file until the Lambda timed out.
-- **In `/query`:** results include `nominal_coverage_start` and `nominal_coverage_end` as ISO 8601 timestamps in UTC (for example `2025-11-07T03:12:00.421900+00:00`), or null. They aren't accepted as equality filters.
+- **Where it comes from:** `imap_data_access.dependencies.nominal_coverage()`. It uses the producing job's partition from the dependency YAML. For a file that covers a pointing, it looks up the pointing's times in the SDC's repoint files through the SDC API.
+- **Who fills it:** the indexer and the IDEX L0 indexer, when they insert a row. If coverage can't be worked out then (most often a pointing that hasn't ended yet), the row gets NULL coverage. The database synchronizer has no internet access, so it fills in coverage only for files without a repointing, which comes from the name alone, and leaves pointing files NULL.
+- **Filling NULL rows later** (`pipeline_lambdas/coverage_fill.py::fill_missing_coverage`, which looks only at rows whose `nominal_coverage_start` is NULL, in batches of 500, and logs the rows by table and by reason: filled, pointing not found, no coverage applies, error):
+  - **After a new repoint file:** once the SPICE indexer has committed the file's pointings and its `repoint_files` row, it fills the rows that have a repointing. This is how a file indexed before its pointing ended gets coverage. It stops before the Lambda's 15-minute timeout and never fails the indexing; anything left waits for the next repoint file.
+  - **Backfill and repairs:** the backfill script runs the same function over every row, once after these columns were added, and again by hand if rows ever need repairing. There's no scheduled sweep: after the backfill, the only rows left NULL are pointing files waiting for a repoint file, and rows no coverage applies to.
+- **Network:** because of the pointing lookups, the indexer, the IDEX L0 indexer and the SPICE indexer run in `PRIVATE_WITH_EGRESS` subnets and get `IMAP_DATA_ACCESS_URL` for their own environment's API. imap-data-access's requests have no timeout yet, so a Lambda without internet access would hang on a pointing file until it timed out.
+- **In `/query`:** results include `nominal_coverage_start` and `nominal_coverage_end` as ISO 8601 timestamps in UTC (for example `2025-11-07T03:12:00.421900+00:00`), or null. They aren't accepted as equality filters. Instead, for the science, quicklook and ancillary tables (not SPICE), two parameters select files by overlap:
+  - `overlap_start` and `overlap_end` each take a `YYYYMMDD` date (midnight UTC) or an ISO 8601 timestamp; a timestamp without an offset is UTC. Either can be given alone.
+  - A file matches when `[nominal_coverage_start, nominal_coverage_end)` overlaps `[overlap_start, overlap_end)`, so spans that only touch don't match. A NULL `nominal_coverage_end` has no end. A row whose `nominal_coverage_start` is NULL never matches, so a file appears in overlap queries only once its coverage is worked out.
+  - A value that can't be parsed, or an `overlap_start` that isn't before `overlap_end`, returns `400`.
+  - For science files, the latest-version ranking runs after the filters, as it does for every other parameter.
+- **Planned: `start_date` and `end_date` will select by coverage.** The long-term goal, agreed in December 2026, is for these two parameters to behave like `overlap_start` and `overlap_end`, and then to retire the overlap parameters. A date would mean the whole UTC day, with `end_date` inclusive, and ISO timestamps would be accepted too. For now they keep filtering on the file's `start_date` (the date in its name), until these are settled:
+  - **Rows without coverage** would drop out of date queries unless they fall back to the file-name day. webpoda's L0 check (used by the packet downloader and the L0 gap filler) and the I-ALiRT SSR L0 lookup (`ialirt_ssr_utils.py`) both find a day's file with `start_date` equal to `end_date`.
+  - **Open-ended ancillary files** would match every later range, superseded ones included. Either document that the file in effect is the one with the latest start, or add an "in effect" option.
+  - **`start_date` on its own** would mean "covers anything after", not "starts on or after". Anyone using it to find new files should use `ingestion_start_date`; check how the SPDF pulls data.
+  - **imap-data-access** accepts only `YYYYMMDD` dates for these parameters, and its `query()` docs and CLI help describe start-date matching. The change is server-side, so every client version gets it at once: announce it to users.
+  - **Releases** select science files by `start_date`, so "released for a range" and "covers a range" would disagree. A map starting December 25, for example, goes out with a release ending in December. Decide whether releases should go by coverage too.
+  - **Other endpoints:** `/spice-query` already selects by overlap, while `/spin-table`, `/repoint-table` and `/small-forces-table` require a file to lie entirely inside the range. Align them.
+  - **The `start_date` column stays.** It's part of file identity and versioning, and Dagster's partitions use it; only its use as a filter changes.
 
 Each of these rows also has `dependency_file` and `dependency_hash`: the dependency file, and its hash, of the job that made the file. They're NULL for files no job made, and stay NULL until the batch jobs pass them through the upload.
 
 **Relevant Files/Directories:**
 - `sds_data_manager/lambda_code/SDSCode/database/models.py`
-- `sds_data_manager/lambda_code/SDSCode/utils/coverage.py`
+- `sds_data_manager/lambda_code/SDSCode/pipeline_lambdas/coverage_fill.py`
 - `sds_data_manager/constructs/database_construct.py`
 - `alembic/`
 

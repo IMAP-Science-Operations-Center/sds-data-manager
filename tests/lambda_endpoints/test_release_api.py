@@ -5,6 +5,7 @@ from unittest.mock import patch
 
 from sds_data_manager.lambda_code.SDSCode.api_lambdas import release_api
 from sds_data_manager.lambda_code.SDSCode.database import models
+from sds_data_manager.lambda_code.SDSCode.release_tags import is_tagged_released
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -460,3 +461,67 @@ def test_latest_science_release(session):
     assert file_paths == [
         "imap_swapi_l1_sci_20260408_v001.0002.cdf",
     ], f"Expected only the latest non-repoint file, got: {file_paths}"
+
+
+@patch("sds_data_manager.lambda_code.SDSCode.api_lambdas.release_api.download_file")
+def test_release_tags_released_files_in_s3(
+    mock_download_file, session, s3_client, tmp_path
+):
+    """Released files get the released tag on their S3 object; others don't."""
+    released = "imap/hit/l0/imap_hit_l0_sci_20250120_v001.0000.pkts"
+    withheld = "imap/hit/l0/imap_hit_l0_hk_20250110_v001.0000.pkts"
+    for path, descriptor, start_date in (
+        (released, "sci", "20250120"),
+        (withheld, "hk", "20250110"),
+    ):
+        _science(
+            session,
+            file_path=path,
+            descriptor=descriptor,
+            start_date=start_date,
+            minor_version=0,
+        )
+        s3_client.put_object(Bucket="test-data-bucket", Key=path, Body=b"data")
+    manifest_path = tmp_path / "imap_hit_release_20250101_20250131_v001.txt"
+    manifest_path.write_text("hit, l0, hk, false\nhit, l0, sci, true", encoding="utf-8")
+    mock_download_file.return_value = manifest_path
+
+    result = release_api.lambda_handler(
+        event=_build_event(
+            {
+                "release_type": "release",
+                "manifest_file": "imap_hit_release_20250101_20250131_v001.txt",
+            }
+        ),
+        context={},
+    )
+
+    assert result["statusCode"] == 200
+    assert "couldn't be tagged" not in result["body"]
+    assert is_tagged_released(s3_client, "test-data-bucket", released)
+    assert not is_tagged_released(s3_client, "test-data-bucket", withheld)
+
+
+@patch("sds_data_manager.lambda_code.SDSCode.api_lambdas.release_api.download_file")
+def test_release_succeeds_when_tagging_fails(mock_download_file, session, tmp_path):
+    """A file that can't be tagged in S3 is still released, and reported."""
+    path = "imap/hit/l0/imap_hit_l0_sci_20250120_v001.0000.pkts"
+    _science(session, file_path=path, descriptor="sci", start_date="20250120")
+    manifest_path = tmp_path / "imap_hit_release_20250101_20250131_v001.txt"
+    manifest_path.write_text("hit, l0, sci, true", encoding="utf-8")
+    mock_download_file.return_value = manifest_path
+
+    # The file isn't in the mocked bucket, so tagging it fails.
+    result = release_api.lambda_handler(
+        event=_build_event(
+            {
+                "release_type": "release",
+                "manifest_file": "imap_hit_release_20250101_20250131_v001.txt",
+            }
+        ),
+        context={},
+    )
+
+    assert result["statusCode"] == 200
+    assert "1 released files couldn't be tagged in S3" in result["body"]
+    assert session.get(models.ScienceFiles, path).released is True

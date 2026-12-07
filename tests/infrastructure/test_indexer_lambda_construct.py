@@ -10,6 +10,7 @@ from sds_data_manager.constructs.database_construct import SdpDatabase
 from sds_data_manager.constructs.indexer_lambda_construct import (
     IDEXL0IndexerLambda,
     IndexerLambda,
+    SPICEIndexerLambda,
 )
 from sds_data_manager.constructs.networking_construct import NetworkingConstruct
 
@@ -88,4 +89,48 @@ def test_indexers_use_their_environments_api(template, function_name):
                 )
             },
         },
+    )
+
+
+@pytest.fixture
+def coverage_template(stack, env, code):
+    """Build the SPICE indexer."""
+    data_bucket = DataBucketConstruct(stack, "coverage-data-bucket", env=env)
+    vpc = NetworkingConstruct(stack, "Networking").vpc
+    rds_security_group = ec2.SecurityGroup(stack, "RdsSecurityGroup", vpc=vpc)
+    SPICEIndexerLambda(
+        stack,
+        "spice-indexer-lambda",
+        code=code,
+        db_secret_name="test-secrets",  # noqa
+        env=env,
+        vpc=vpc,
+        layers=[],
+        rds_security_group=rds_security_group,
+        data_bucket=data_bucket.data_bucket,
+        data_access_url=DATA_ACCESS_URL,
+    )
+    return Template.from_stack(stack)
+
+
+def test_spice_indexer_uses_its_environments_api(coverage_template):
+    """The SPICE indexer gets the API URL that coverage lookups go to."""
+    coverage_template.has_resource_properties(
+        "AWS::Lambda::Function",
+        {
+            "FunctionName": "spice-file-indexer",
+            "Environment": {
+                "Variables": Match.object_like(
+                    {"IMAP_DATA_ACCESS_URL": DATA_ACCESS_URL}
+                )
+            },
+        },
+    )
+
+
+def test_spice_indexer_has_time_to_fill_coverage(coverage_template):
+    """The SPICE indexer can run for 15 minutes, to fill waiting coverage."""
+    coverage_template.has_resource_properties(
+        "AWS::Lambda::Function",
+        {"FunctionName": "spice-file-indexer", "Timeout": 900},
     )

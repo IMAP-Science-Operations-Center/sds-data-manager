@@ -370,7 +370,8 @@ class SdsApiManager(Construct):
             code=code,
             handler="SDSCode.api_lambdas.release_api.lambda_handler",
             runtime=lambda_.Runtime.PYTHON_3_12,
-            timeout=cdk.Duration.minutes(1),
+            # Room to tag every released file in S3 after the release commits.
+            timeout=cdk.Duration.minutes(5),
             memory_size=1000,
             allow_public_subnet=True,
             vpc=vpc,
@@ -390,6 +391,14 @@ class SdsApiManager(Construct):
                 lambda_function=release_api_lambda,
             )
         release_api_lambda.add_to_role_policy(s3_read_policy)
+        # Released files get a released=true tag on their S3 object (release_tags.py)
+        release_api_lambda.add_to_role_policy(
+            iam.PolicyStatement(
+                effect=iam.Effect.ALLOW,
+                actions=["s3:GetObjectTagging", "s3:PutObjectTagging"],
+                resources=[f"{data_bucket.bucket_arn}/*"],
+            )
+        )
 
         rds_secret = secrets.Secret.from_secret_name_v2(
             self, "rds_secret", db_secret_name

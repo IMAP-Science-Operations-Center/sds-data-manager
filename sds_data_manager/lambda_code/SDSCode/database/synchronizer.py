@@ -1,8 +1,20 @@
-"""Synchronize database with S3 bucket.
+"""Synchronize the file tables in the database with the files in the S3 bucket.
 
-This script compares the contents of an S3 bucket with a database table and
-updates the database with any missing files or removes entries for deleted
-files.
+The synchronizer lists every file under ``imap/`` in the data bucket and compares
+the list with the file tables. A file in S3 with no row gets a row, and a row whose
+file isn't in S3 is deleted.
+
+**It's a dry run unless asked otherwise.** Invoke it with ``{"dry_run": false}`` to
+change the database; any other event only reports what it would do. Run a dry run
+first and check the report: deleting a row loses its ``released`` flag.
+
+A science file that's added back is released if its S3 object has the
+``released=true`` tag, which the release API adds (see ``release_tags.py``).
+Otherwise it starts unreleased, and stays private until the release that covered
+it is run again.
+
+It refuses to change anything if the S3 listing is empty, so a wrong bucket or a
+permissions problem can't empty the file tables.
 """
 
 import logging
@@ -14,159 +26,267 @@ import imap_data_access
 from sqlalchemy import delete, select
 
 from ..pipeline_lambdas import spice_indexer
+from ..pipeline_lambdas.coverage_fill import coverage_columns
+from ..release_tags import is_tagged_released
 from . import database as db
 from . import models
 
 logger = logging.getLogger(__name__)
 logger.setLevel(logging.INFO)
 
+# The tables kept in step with S3. Quicklook files and dependency files aren't
+# indexed by this Lambda.
+SYNCED_TABLES = (
+    models.ScienceFiles,
+    models.AncillaryFiles,
+    models.ReleaseFiles,
+    models.SPICEFiles,
+    models.SmallForcesFile,
+    models.SpinFiles,
+    models.RepointFiles,
+)
+# S3 keys containing these aren't indexed into the file tables.
+IGNORED_KEYS = ("dependency/", "quicklook/")
+# How many file paths of each kind to include in the returned report. Every path is
+# logged.
+REPORT_EXAMPLES = 20
 
-def lambda_handler(event, context):  # noqa: PLR0915, PLR0912
-    """Entry point to the database synchronizer lambda.
+
+def lambda_handler(event, context):
+    """Synchronize the file tables with the S3 bucket.
 
     Parameters
     ----------
     event : dict
-        The JSON formatted document with the data required for the
-        lambda function to process
+        ``{"dry_run": false}`` to change the database. With no event, or any other
+        ``dry_run`` value, it only reports what it would do.
     context : LambdaContext
-        This object provides methods and properties that provide
-        information about the invocation, function,
-        and runtime environment.
+        Not used.
 
+    Returns
+    -------
+    dict
+        What was (or would be) added and deleted, by kind and table, with example
+        file paths.
     """
-    logger.info("Synchronizing database with S3 bucket")
+    dry_run = _dry_run(event)
+    logger.info(f"Synchronizing the database with S3 (dry run: {dry_run})")
 
-    # S3 and database configuration
-    client = boto3.client("s3")
     bucket = os.getenv("S3_BUCKET")
-    # Paginate through S3 objects (needed because we likely have more than 1000 items)
-    # TODO: Do we want to limit the scope of these query comparisons?
-    #       We may run into performance issues if we have a large number of files.
-    #       Could put an outer loop over instrument + level if needed.
-    paginator = client.get_paginator("list_objects_v2")
-    prefix = "imap/"
-    s3_files_dict = {}
-    # These files in s3 are not indexed into Database tables
-    ignore_keys = ["dependency/", "quicklook/"]
-    for page in paginator.paginate(Bucket=bucket, Prefix=prefix):
-        if "Contents" in page:
-            # Add keys that are not in the ignore list
-            s3_files_dict.update(
-                {
-                    obj["Key"]: obj["LastModified"]
-                    for obj in page["Contents"]
-                    if not any(ignore_key in obj["Key"] for ignore_key in ignore_keys)
-                }
-            )
+    s3_client = boto3.client("s3")
+    s3_files = _list_s3_files(s3_client, bucket)
+    if not s3_files:
+        message = (
+            "The S3 listing is empty, so nothing was changed. Check the S3_BUCKET "
+            "setting and the Lambda's permissions."
+        )
+        logger.error(message)
+        return {"dry_run": dry_run, "error": message}
 
-    s3_files = set(s3_files_dict.keys())
-
-    tables_to_sync = [
-        models.ScienceFiles,
-        models.AncillaryFiles,
-        models.SPICEFiles,
-        models.SmallForcesFile,
-        models.SpinFiles,
-        models.RepointFiles,
-    ]
-
-    # Fetch database entries
     with db.Session() as session:
-        with session.begin():
-            search_results = []
-            for table in tables_to_sync:
-                query = select(table.file_path)
-                search_results.extend(session.execute(query).all())
+        db_files = {
+            table: set(session.scalars(select(table.file_path)).all())
+            for table in SYNCED_TABLES
+        }
+    in_db = set().union(*db_files.values())
 
-        # result is a one-element tuple, so we need to extract the filepath
-        db_files = set([result[0] for result in search_results])
+    # Files to add, grouped by what kind of row they'd become
+    to_add: dict[str, list[tuple[str, object]]] = {}
+    for file_path in sorted(set(s3_files) - in_db):
+        imap_file = _parse(file_path)
+        kind = _kind(imap_file)
+        to_add.setdefault(kind, []).append((file_path, imap_file))
+    to_delete = {
+        table: sorted(paths - s3_files.keys()) for table, paths in db_files.items()
+    }
+    # Science files are unreleased by default, so check which ones were released
+    # before their rows were lost.
+    released, tag_errors = _released_by_tag(
+        s3_client, bucket, [path for path, _ in to_add.get("science", [])]
+    )
 
-        # Find discrepancies
-        s3_only_files = set(s3_files) - db_files
-        db_only_files = db_files - set(s3_files)
-
-        if len(s3_files) == 0 and len(db_files) == 0:
-            logger.info("No conflicting files found")
-            return
-
-        logger.info("Conflicting files found, syncing up the DB to match s3")
+    report = _report(dry_run, len(s3_files), to_add, to_delete)
+    report["science_released_from_tags"] = len(released)
+    report["science_tag_read_errors"] = len(tag_errors)
+    if released:
         logger.info(
-            "S3 only files to be added [%d]: %s", len(s3_only_files), s3_only_files
+            f"Science files to add as released, from their S3 tag "
+            f"[{len(released)}]: {sorted(released)}"
         )
-        logger.info(
-            "DB only files to be removed [%d]: %s", len(db_only_files), db_only_files
-        )
+    if dry_run:
+        logger.info("Dry run: nothing was changed")
+        return report
 
-        # Update database with missing S3 files
-        records_to_add = []
-        for filepath in s3_only_files:
-            filename = filepath.split("/")[-1]
-            if len(filename) < 2:
-                # There are some directories as files I think? Ignore them for now.
-                logger.warning("Ignoring invalid filename: %s", filename)
-                continue
+    _apply(s3_files, to_add, to_delete, released)
+    return report
 
-            imap_file = imap_data_access.file_validation.generate_imap_file_path(
-                filename
+
+def _dry_run(event) -> bool:
+    """Return whether this is a dry run. Only ``"dry_run": false`` changes data."""
+    value = (event or {}).get("dry_run", True)
+    if not isinstance(value, bool):
+        raise ValueError(f"dry_run must be true or false, not {value!r}")
+    return value
+
+
+def _list_s3_files(s3_client, bucket: str) -> dict:
+    """Return ``{key: LastModified}`` for every file to index under ``imap/``."""
+    paginator = s3_client.get_paginator("list_objects_v2")
+    files = {}
+    for page in paginator.paginate(Bucket=bucket, Prefix="imap/"):
+        for obj in page.get("Contents", []):
+            if not any(ignored in obj["Key"] for ignored in IGNORED_KEYS):
+                files[obj["Key"]] = obj["LastModified"]
+    return files
+
+
+def _released_by_tag(s3_client, bucket: str, keys: list[str]):
+    """Return the keys tagged released, and ``{key: error}`` for unreadable tags.
+
+    A file whose tag can't be read is treated as unreleased, so a problem here can
+    never make a file public.
+    """
+    released, errors = set(), {}
+    for key in keys:
+        try:
+            if is_tagged_released(s3_client, bucket, key):
+                released.add(key)
+        except Exception as error:
+            errors[key] = str(error)
+            logger.warning(f"Couldn't read the tags of {key}: {error}")
+    return released, errors
+
+
+def _parse(file_path: str):
+    """Return the file's IMAP file path object, or None if its name isn't valid."""
+    filename = os.path.basename(file_path)
+    try:
+        return imap_data_access.file_validation.generate_imap_file_path(filename)
+    except ValueError as error:
+        logger.warning(f"Skipping {file_path}: {error}")
+        return None
+
+
+def _kind(imap_file) -> str:
+    """Return the kind of row a file becomes, or "skipped"."""
+    # Release manifests are ancillary file paths, so check for them first.
+    if isinstance(imap_file, imap_data_access.ReleaseFilePath):
+        return "release"
+    if isinstance(imap_file, imap_data_access.AncillaryFilePath):
+        return "ancillary"
+    if isinstance(imap_file, imap_data_access.ScienceFilePath):
+        return "science"
+    if isinstance(imap_file, imap_data_access.SPICEFilePath):
+        return f"spice: {imap_file.spice_metadata['type']}"
+    return "skipped"
+
+
+def _report(dry_run, s3_count, to_add, to_delete) -> dict:
+    """Log what will change, and return it as a summary."""
+    for kind, files in to_add.items():
+        paths = [path for path, _ in files]
+        logger.info(f"S3 files to add as {kind} [{len(paths)}]: {paths}")
+    for table, paths in to_delete.items():
+        if paths:
+            logger.info(
+                f"{table.__tablename__} rows to delete, with no file in S3 "
+                f"[{len(paths)}]: {paths}"
+            )
+    return {
+        "dry_run": dry_run,
+        "s3_files": s3_count,
+        "to_add": {kind: len(files) for kind, files in to_add.items()},
+        "to_delete": {
+            table.__tablename__: len(paths)
+            for table, paths in to_delete.items()
+            if paths
+        },
+        "examples": {
+            "to_add": {
+                kind: [path for path, _ in files[:REPORT_EXAMPLES]]
+                for kind, files in to_add.items()
+            },
+            "to_delete": {
+                table.__tablename__: paths[:REPORT_EXAMPLES]
+                for table, paths in to_delete.items()
+                if paths
+            },
+        },
+    }
+
+
+def _apply(s3_files, to_add, to_delete, released) -> None:
+    """Add the missing rows and delete the rows with no file in S3."""
+    # The SPICE indexer writes its own rows, in its own transactions.
+    for kind, files in to_add.items():
+        if kind.startswith("spice: "):
+            for file_path, imap_file in files:
+                _index_spice_file(file_path, imap_file.spice_metadata["type"])
+
+    records = []
+    for kind, files in to_add.items():
+        if kind in ("science", "ancillary", "release"):
+            records.extend(
+                _new_row(
+                    kind,
+                    file_path,
+                    imap_file,
+                    s3_files[file_path],
+                    released=file_path in released,
+                )
+                for file_path, imap_file in files
             )
 
-            # Determine file type
-            is_science = isinstance(imap_file, imap_data_access.ScienceFilePath)
-            is_ancillary = isinstance(imap_file, imap_data_access.AncillaryFilePath)
-            is_spice = isinstance(imap_file, imap_data_access.SPICEFilePath)
-
-            # Handle Science and Ancillary files
-            if is_science or is_ancillary:
-                file_params = imap_file.extract_filename_components(filename)
-
-                # delete mission key from metadata params
-                file_params.pop("mission")
-                file_params["start_date"] = datetime.strptime(
-                    file_params.pop("start_date"), "%Y%m%d"
-                )
-                # Check for end date
-                if file_params.get("end_date", None):
-                    file_params["end_date"] = datetime.strptime(
-                        file_params.pop("end_date"), "%Y%m%d"
-                    )
-                file_params["file_path"] = filepath
-                file_params["ingestion_date"] = s3_files_dict[filepath]
-                # TODO: update to get release flag from S3 tags
-                file_params["released"] = False
-
-                if is_science:
-                    record = models.ScienceFiles(**file_params)
-                elif is_ancillary:
-                    record = models.AncillaryFiles(**file_params)
-
-                records_to_add.append(record)
-
-            # Handle SPICE files
-            elif is_spice:
-                spice_type = imap_file.spice_metadata["type"]
-
-                if spice_type == "repoint":
-                    spice_indexer.index_pointing_data(filepath)
-                    spice_indexer.index_repoint_file(filepath)
-                elif spice_type in spice_indexer.LEGACY_TABLE_INDEXERS:
-                    # TODO: Remove this branch in #1737 so the else branch indexes
-                    #  these files.
-                    logger.info(f"Indexing {filepath} to SPICE and {spice_type} tables")
-                    spice_indexer.index_spin_or_small_forces_file(filepath, spice_type)
-                else:
-                    # Write SPICE kernels to the SPICE table
-                    spice_indexer.index_spice_file(filepath)
-
-            # Unrecognized file type
-            else:
-                logger.warning("Unrecognized file type for file: %s", filename)
-
-        session.add_all(records_to_add)
-
-        # Remove database entries for files that were deleted from s3
-        for table in tables_to_sync:
-            records_to_delete = delete(table).where(table.file_path.in_(db_only_files))
-            session.execute(records_to_delete)
-
+    with db.Session() as session:
+        session.add_all(records)
+        for table, paths in to_delete.items():
+            if paths:
+                session.execute(delete(table).where(table.file_path.in_(paths)))
         session.commit()
+    logger.info("The database now matches S3")
+
+
+def _index_spice_file(file_path: str, spice_type: str) -> None:
+    """Index a SPICE, spin, small forces or repoint file into its tables."""
+    if spice_type == "repoint":
+        spice_indexer.index_pointing_data(file_path)
+        spice_indexer.index_repoint_file(file_path)
+    elif spice_type in spice_indexer.LEGACY_TABLE_INDEXERS:
+        # TODO: Remove this branch in #1737 so the else branch indexes these files.
+        logger.info(f"Indexing {file_path} to SPICE and {spice_type} tables")
+        spice_indexer.index_spin_or_small_forces_file(file_path, spice_type)
+    else:
+        spice_indexer.index_spice_file(file_path)
+
+
+def _new_row(kind: str, file_path: str, imap_file, ingestion_date, released=False):
+    """Build the row for a science, ancillary or release file.
+
+    ``released`` marks a science file whose S3 object is tagged released.
+    """
+    filename = os.path.basename(file_path)
+    params = imap_file.extract_filename_components(filename)
+    params.pop("mission")
+    params["start_date"] = datetime.strptime(params.pop("start_date"), "%Y%m%d")
+    if params.get("end_date"):
+        params["end_date"] = datetime.strptime(params.pop("end_date"), "%Y%m%d")
+    params["file_path"] = file_path
+    params["ingestion_date"] = ingestion_date
+    # "released" is left to each table's default (unreleased for science files,
+    # released for ancillary files and release manifests), except for a science
+    # file whose S3 object is tagged released.
+    if released:
+        params["released"] = True
+
+    if kind == "release":
+        return models.ReleaseFiles(**params)
+
+    # This Lambda has no internet access, so it can't look up pointing times.
+    # Coverage for files without a pointing comes from the name alone. Files with
+    # one get NULL coverage, which the SPICE indexer fills in when it indexes the
+    # next repoint file.
+    if params.get("repointing") is None:
+        params.update(coverage_columns(filename))
+    if kind == "ancillary":
+        return models.AncillaryFiles(**params)
+    return models.ScienceFiles(**params)
