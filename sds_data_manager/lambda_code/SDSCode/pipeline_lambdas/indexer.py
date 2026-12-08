@@ -28,6 +28,7 @@ from .lambda_custom_events import IMAPLambdaPutEvent
 logger = logging.getLogger(__name__)
 logger.setLevel(logging.INFO)
 
+
 def get_file_ingestion_date(file_path):
     """Get s3 file ingestion date.
 
