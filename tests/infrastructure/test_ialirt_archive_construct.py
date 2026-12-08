@@ -4,6 +4,7 @@ from pathlib import Path
 
 import pytest
 from aws_cdk import aws_dynamodb as ddb
+from aws_cdk import aws_events as events
 from aws_cdk import aws_s3 as s3
 from aws_cdk.assertions import Match, Template
 
@@ -28,8 +29,12 @@ def template(stack):
     IalirtArchiveConstruct(
         stack,
         "IalirtArchiveConstruct",
-        data_table=data_table,
+        table=data_table,
         ialirt_bucket=ialirt_bucket,
+        function_name="ialirt-archive",
+        dockerfile="IAlirtCode/Dockerfile.archive",
+        prefix="archive/",
+        schedule=events.Schedule.cron(minute="0", hour="2"),
         docker_path=str(docker_dir),
     )
 
@@ -54,7 +59,7 @@ def test_lambda_has_env_variables(template):
             "FunctionName": "ialirt-archive",
             "Environment": {
                 "Variables": {
-                    "DATA_TABLE": Match.any_value(),
+                    "TABLE": Match.any_value(),
                     "S3_BUCKET": Match.any_value(),
                 }
             },

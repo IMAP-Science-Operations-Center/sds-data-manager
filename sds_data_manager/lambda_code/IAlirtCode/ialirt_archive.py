@@ -83,7 +83,7 @@ def lambda_handler(event, context):
 
     imap_data_access.config["DATA_DIR"] = Path("/tmp")  # noqa: S108
 
-    data_table_name = os.environ.get("DATA_TABLE")
+    data_table_name = os.environ.get("TABLE")
     dynamodb = boto3.resource("dynamodb")
     data_table = dynamodb.Table(data_table_name)
     bucket = os.environ.get("S3_BUCKET")
