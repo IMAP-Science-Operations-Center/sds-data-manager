@@ -191,6 +191,74 @@ def test_fill_stops_at_its_deadline(rows):
     assert _coverage(rows, models.ScienceFiles, DAILY) == (None, None)
 
 
+def test_dry_run_stores_nothing(rows):
+    """A dry run counts what it would fill, and leaves every row as it was."""
+    result = coverage_fill.fill_missing_coverage(dry_run=True)
+
+    assert result.summary()["science_files"] == {"filled": 1}
+    assert result.summary()["ancillary_files"] == {
+        "filled": 1,
+        "pointing not found": 1,
+    }
+    assert _coverage(rows, models.ScienceFiles, DAILY) == (None, None)
+    assert _coverage(rows, models.AncillaryFiles, POINTING_2) == (None, None)
+
+
+def test_fill_one_product(rows):
+    """Tables and column values narrow the fill to one product."""
+    result = coverage_fill.fill_missing_coverage(
+        tables=[models.ScienceFiles, models.AncillaryFiles],
+        instrument="swe",
+        descriptor="l1b-cal",
+    )
+
+    assert result.summary() == {
+        "ancillary_files": {"filled": 1, "pointing not found": 1},
+    }
+    assert _coverage(rows, models.ScienceFiles, DAILY) == (None, None)
+
+
+def test_a_data_level_leaves_out_ancillary_files(rows):
+    """Ancillary rows have no data level, so giving one skips their table."""
+    result = coverage_fill.fill_missing_coverage(data_level="l1b")
+
+    assert set(result.summary()) == {"science_files", "quicklook_files"}
+    assert _coverage(rows, models.AncillaryFiles, POINTING_2) == (None, None)
+
+
+def test_open_ended_files_get_a_null_end(rows):
+    """A batch can store a start with a NULL end, for an open-ended file."""
+    unfilled = "imap/ancillary/swe/imap_swe_l1b-cal_20240201_v001.cdf"
+    rows.add(_ancillary(unfilled))
+    rows.commit()
+
+    coverage_fill.fill_missing_coverage(tables=[models.AncillaryFiles])
+
+    assert _coverage(rows, models.AncillaryFiles, unfilled) == (
+        datetime(2024, 2, 1, tzinfo=UTC),
+        None,
+    )
+    assert _coverage(rows, models.AncillaryFiles, POINTING_2) == (
+        POINTING_2_START,
+        POINTING_2_END,
+    )
+
+
+def test_fill_pages_through_batches(rows):
+    """Small batches still reach every row, including after unfillable ones."""
+    with patch.object(coverage_fill, "BATCH_SIZE", 1):
+        result = coverage_fill.fill_missing_coverage()
+
+    assert result.summary()["ancillary_files"] == {
+        "filled": 1,
+        "pointing not found": 1,
+    }
+    assert _coverage(rows, models.ScienceFiles, DAILY) == (
+        datetime(2024, 1, 1, tzinfo=UTC),
+        datetime(2024, 1, 2, tzinfo=UTC),
+    )
+
+
 def test_errors_are_logged_once_per_table(rows, caplog):
     """An unexpected error is logged once, with a count, not once per row."""
     coverage_fill.fill_missing_coverage()
