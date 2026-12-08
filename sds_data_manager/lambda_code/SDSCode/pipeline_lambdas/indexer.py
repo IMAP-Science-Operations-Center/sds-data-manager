@@ -21,14 +21,12 @@ from imap_data_access.dependencies import (
 
 from ..database import database as db
 from ..database import models
+from ..release_tags import tag_released
 from .lambda_custom_events import IMAPLambdaPutEvent
 
 # Logger setup
 logger = logging.getLogger(__name__)
 logger.setLevel(logging.INFO)
-
-s3 = boto3.client("s3")
-
 
 def get_file_ingestion_date(file_path):
     """Get s3 file ingestion date.
@@ -245,6 +243,9 @@ def s3_event_handler(event):
     elif isinstance(file_obj, AncillaryFilePath):
         if params.get("end_date"):
             params["end_date"] = datetime.strptime(params.pop("end_date"), "%Y%m%d")
+        # Ancillary files are public on ingestion, so keep the S3 tag in sync
+        # before recording the row. Release manifests were handled above.
+        tag_released(boto3.client("s3"), os.environ["S3_BUCKET"], s3_filepath)
         with db.Session() as session, session.begin():
             session.add(models.AncillaryFiles(**params, **coverage))
         logger.info("Wrote data to the AncillaryFiles table")

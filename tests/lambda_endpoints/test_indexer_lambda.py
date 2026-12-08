@@ -10,6 +10,7 @@ from sds_data_manager.lambda_code.SDSCode.pipeline_lambdas import indexer
 from sds_data_manager.lambda_code.SDSCode.pipeline_lambdas.indexer import (
     send_event_from_indexer,
 )
+from sds_data_manager.lambda_code.SDSCode.release_tags import is_tagged_released
 
 
 def test_s3_sci_event(session, s3_client, events_client):
@@ -123,6 +124,7 @@ def test_s3_anc_event(session, s3_client, events_client):
     assert result[0].file_path == filepath
     assert result[0].instrument == "swe"
     assert result[0].extension == "cdf"
+    assert is_tagged_released(s3_client, "test-data-bucket", filepath)
 
 
 def test_s3_anc_repoint_event(session, s3_client, events_client):
@@ -220,6 +222,7 @@ def test_s3_release_event(session, s3_client):
     assert release_result[0].instrument == "swe"
     assert release_result[0].descriptor == "early-release"
     assert release_result[0].extension == "txt"
+    assert not is_tagged_released(s3_client, "test-data-bucket", filepath)
 
     anc_result = session.query(models.AncillaryFiles).all()
     assert len(anc_result) == 0
