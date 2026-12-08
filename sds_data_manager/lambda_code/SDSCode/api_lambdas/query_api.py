@@ -8,7 +8,11 @@ from enum import StrEnum
 
 from sqlalchemy import func, or_, select
 
-from ..api_lambdas.utils import build_latest_version_query, is_authenticated_user
+from ..api_lambdas.utils import (
+    build_latest_version_query,
+    is_authenticated_user,
+    utc_isoformat,
+)
 from ..database import database as db
 from ..database import models
 
@@ -268,15 +272,8 @@ def _format_search_results(search_results):
         # Coverage keeps its time of day, as an ISO 8601 timestamp in UTC.
         for field in ("nominal_coverage_start", "nominal_coverage_end"):
             if result.get(field) is not None:
-                result[field] = _utc_isoformat(result[field])
+                result[field] = utc_isoformat(result[field])
     return search_results
-
-
-def _utc_isoformat(value: datetime.datetime) -> str:
-    """Return a datetime as an ISO 8601 string in UTC, treating naive values as UTC."""
-    if value.tzinfo is None:
-        value = value.replace(tzinfo=datetime.timezone.utc)
-    return value.astimezone(datetime.timezone.utc).isoformat()
 
 
 def lambda_handler(event, context):
