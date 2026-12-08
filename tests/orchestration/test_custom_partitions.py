@@ -560,3 +560,40 @@ def test_trailing_remainder_after_gap_not_merged(mock_db_session):
         assert set(instance.get_dynamic_partitions("pointing_attitude_partitions")) == {
             "pointingattitude_2025-09-30T14:00:00_to_2025-10-09T13:45:00"
         }
+
+
+# Temporary (#1828): Remove once map dependencies no longer rely on daily partitions.
+PRE_MISSION_MAP_DAILY_KEYS = [
+    "daily_2024-12-25T00:00:00_to_2024-12-26T00:00:00",
+    "daily_2025-06-25T00:00:00_to_2025-06-26T00:00:00",
+]
+
+
+def test_add_daily_partitions_registers_pre_mission_map_partitions():
+    """Pre-mission map-start days are registered even with a recent cursor.
+
+    Map products are dated from their map-window start (e.g. 1yr maps start
+    2024-12-25, 6mo maps 2025-06-25), which precedes mission start, so the
+    sensor must register those daily partitions regardless of its cursor.
+    """
+    cursor = datetime.datetime.now(datetime.timezone.utc).isoformat()
+    with instance_for_test() as instance:
+        context = build_sensor_context(instance=instance, cursor=cursor)
+        sensor_result = custom_partitions.add_daily_partitions(context)
+
+    new_partitions = sensor_result.dynamic_partitions_requests[0].partition_keys
+    for key in PRE_MISSION_MAP_DAILY_KEYS:
+        assert key in new_partitions
+
+
+def test_add_daily_partitions_skips_existing_pre_mission_map_partitions():
+    """Pre-mission map-start partitions are not requested again once they exist."""
+    cursor = datetime.datetime.now(datetime.timezone.utc).isoformat()
+    with instance_for_test() as instance:
+        instance.add_dynamic_partitions("daily_partitions", PRE_MISSION_MAP_DAILY_KEYS)
+        context = build_sensor_context(instance=instance, cursor=cursor)
+        sensor_result = custom_partitions.add_daily_partitions(context)
+
+    new_partitions = sensor_result.dynamic_partitions_requests[0].partition_keys
+    for key in PRE_MISSION_MAP_DAILY_KEYS:
+        assert key not in new_partitions

@@ -33,6 +33,11 @@ CADENCE_PARTITION_DEFS = {
     "1yr": cadence_1yr_partitions,
 }
 
+# TEMPORARY (#1828): Remove once map dependencies no longer rely on daily partitions.
+PRE_MISSION_MAP_DAILY_PARTITIONS = [
+    "daily_2024-12-25T00:00:00_to_2024-12-26T00:00:00",
+    "daily_2025-06-25T00:00:00_to_2025-06-26T00:00:00",
+]
 
 ##### THIS TELLS DAGSTER THAT SOME FILES ARE DIVIDED UP BY POINTING NUMBER
 repoint_partitions = DynamicPartitionsDefinition(name="repoint_partitions")
@@ -105,7 +110,11 @@ def add_daily_partitions(context: SensorEvaluationContext):
         for x in range((end_dt - start_dt).days + 10)
     ]
 
-    daily_partition_names = []
+    daily_partition_names = [
+        partition_name
+        for partition_name in PRE_MISSION_MAP_DAILY_PARTITIONS
+        if partition_name not in existing_partitions
+    ]
     for date in date_list:
         partition_name = (
             "daily"
