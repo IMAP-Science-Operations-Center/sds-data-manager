@@ -8,7 +8,6 @@ from pathlib import Path
 
 import boto3
 import imap_data_access
-import numpy as np
 from boto3.dynamodb.conditions import Key
 from botocore.exceptions import ClientError
 from imap_processing.cdf.utils import write_cdf
@@ -23,19 +22,15 @@ ARCHIVE_PREFIX = "recorded_archive/"
 # The daily trigger writes the day this many days ago, once L0 has had time
 # to arrive and be processed.
 LOOKBACK_DAYS = 30
-# The I-ALiRT cadence (https://imap-mission.com/ialirt/api) plus ~1 s.
-# CoDICE-Hi has a 1 min cadence but is stored as one item every 4 min.
-# SWE items are every ~31 s.
-MAX_GAP = {
-    "mag": timedelta(seconds=5),
-    "swapi": timedelta(seconds=13),
-    "swe": timedelta(seconds=32),
-    "hit": timedelta(seconds=61),
-    "spacecraft": timedelta(seconds=61),
-    "codice_lo": timedelta(minutes=4, seconds=1),
-    "codice_hi": timedelta(minutes=4, seconds=1),
-}
-INSTRUMENTS = list(MAX_GAP)
+INSTRUMENTS = [
+    "mag",
+    "swapi",
+    "swe",
+    "hit",
+    "spacecraft",
+    "codice_lo",
+    "codice_hi",
+]
 
 
 def query_instrument(
@@ -81,25 +76,24 @@ def query_instrument(
     return items
 
 
-def has_gap(items: list[dict], day: datetime, max_gap: timedelta) -> bool:
-    """Check for a gap longer than max_gap, counting midnight at both ends.
+def missing_half(items: list[dict], day: datetime) -> bool:
+    """Check if either half of the day has no items.
 
     Parameters
     ----------
     items : list[dict]
-        One instrument's items for the day, sorted by time_utc.
+        One instrument's items for the day.
     day : datetime
         Day being checked.
-    max_gap : timedelta
-        Largest time allowed between products.
 
     Returns
     -------
     bool
-        True if there is a gap.
+        True if there are no items before noon or none from noon on.
     """
-    times = [day, *(item["time_utc"] for item in items), day + timedelta(days=1)]
-    return bool(np.any(np.diff(np.array(times, dtype="datetime64[ms]")) > max_gap))
+    noon = (day + timedelta(hours=12)).isoformat()
+    times = [item["time_utc"] for item in items]
+    return min(times) >= noon or max(times) < noon
 
 
 def check_day(data_table, day: datetime) -> list[dict] | None:
@@ -131,7 +125,8 @@ def check_day(data_table, day: datetime) -> list[dict] | None:
         if not inst_items:
             missing.append(inst)
             continue
-        if has_gap(inst_items, day, MAX_GAP[inst]):
+        # MAG is processed in half days, so either half can be missing.
+        if inst == "mag" and missing_half(inst_items, day):
             gaps.append(inst)
         all_items.extend(inst_items)
 
@@ -144,7 +139,7 @@ def check_day(data_table, day: datetime) -> list[dict] | None:
         )
         return None
     if gaps:
-        logger.error("NEEDS REVIEW %s: gaps in %s", date, gaps)
+        logger.error("NEEDS REVIEW %s: missing half day for %s", date, gaps)
         return None
     return all_items
 

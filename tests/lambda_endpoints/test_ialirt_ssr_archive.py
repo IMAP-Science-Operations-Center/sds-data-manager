@@ -10,16 +10,14 @@ from sds_data_manager.lambda_code.IAlirtCode.ialirt_ssr_archive import (
     cdf_exists,
     check_day,
     get_days,
-    has_gap,
     lambda_handler,
+    missing_half,
     query_instrument,
 )
 
 MODULE = "sds_data_manager.lambda_code.IAlirtCode.ialirt_ssr_archive"
 BUCKET = "test-data-bucket"
 DAY = datetime(2026, 10, 20)
-# Allow 7 hour gaps, so items at 06, 12 and 18 cover the day.
-SEVEN_HOUR_GAPS = {instrument: timedelta(hours=7) for instrument in INSTRUMENTS}
 
 
 @pytest.fixture
@@ -42,7 +40,6 @@ def populate_ssr_table(setup_ssr_table):
     return items
 
 
-@patch.dict(f"{MODULE}.MAX_GAP", SEVEN_HOUR_GAPS)
 @patch(f"{MODULE}.create_xarray_from_records")
 @patch(f"{MODULE}.write_cdf")
 def test_archive_lambda_handler(
@@ -90,24 +87,17 @@ def test_query_instrument(populate_ssr_table, setup_ssr_table):
     ]
 
 
-def test_has_gap():
-    """Test gaps between products and at the start and end of the day."""
-    max_gap = timedelta(seconds=60)
-    items = [
-        {"time_utc": (DAY + timedelta(seconds=s)).isoformat()}
-        for s in range(30, 86400, 60)
-    ]
+def test_missing_half():
+    """Test that a half day with no items is found."""
+    items = [{"time_utc": (DAY + timedelta(hours=h)).isoformat()} for h in [6, 12, 18]]
 
-    assert not has_gap(items, DAY, max_gap)
-    # A product skipped during processing leaves a 2 minute gap.
-    assert has_gap(items[:100] + items[101:], DAY, max_gap)
-    # Nothing in the second half of the day.
-    assert has_gap(items[:700], DAY, max_gap)
-    # Nothing at the start of the day.
-    assert has_gap(items[50:], DAY, max_gap)
+    assert not missing_half(items, DAY)
+    # Only the morning.
+    assert missing_half(items[:1], DAY)
+    # Only the afternoon.
+    assert missing_half(items[1:], DAY)
 
 
-@patch.dict(f"{MODULE}.MAX_GAP", SEVEN_HOUR_GAPS)
 def test_check_day(populate_ssr_table, setup_ssr_table):
     """Test that a complete day returns every instrument's items."""
     items = check_day(setup_ssr_table["ssr_table"], DAY)
@@ -115,7 +105,6 @@ def test_check_day(populate_ssr_table, setup_ssr_table):
     assert len(items) == len(populate_ssr_table)
 
 
-@patch.dict(f"{MODULE}.MAX_GAP", SEVEN_HOUR_GAPS)
 def test_check_day_missing(populate_ssr_table, setup_ssr_table, caplog):
     """Test that a day with a missing instrument is not returned."""
     ssr_table = setup_ssr_table["ssr_table"]
@@ -131,17 +120,17 @@ def test_check_day_missing(populate_ssr_table, setup_ssr_table, caplog):
     assert "NEEDS REVIEW 20261020: no items for ['codice_hi']" in caplog.text
 
 
-@patch.dict(f"{MODULE}.MAX_GAP", SEVEN_HOUR_GAPS)
 def test_check_day_gap(populate_ssr_table, setup_ssr_table, caplog):
     """Test that a day with a gap is not returned."""
     ssr_table = setup_ssr_table["ssr_table"]
     # Only the first MAG half finished.
-    ssr_table.delete_item(
-        Key={"instrument_version": "mag#v001", "time_utc": "2026-10-20T18:00:00"}
-    )
+    for hour in ["12:00:00", "18:00:00"]:
+        ssr_table.delete_item(
+            Key={"instrument_version": "mag#v001", "time_utc": f"2026-10-20T{hour}"}
+        )
 
     assert check_day(ssr_table, DAY) is None
-    assert "NEEDS REVIEW 20261020: gaps in ['mag']" in caplog.text
+    assert "NEEDS REVIEW 20261020: missing half day for ['mag']" in caplog.text
 
 
 def test_cdf_exists(s3_client):
