@@ -33,7 +33,7 @@ python = ">=3.11,<3.13"
 dependencies = [
     # Pinned exactly: the dependency YAML ships with imap-data-access, so the
     # version decides which dependency configuration this deployment runs.
-    "imap-data-access==1.4.0",
+    "imap-data-access==1.4.1",
     "boto3>=1.26.78,<2",
     "SQLAlchemy<=3.0.0",
 ]

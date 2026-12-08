@@ -1640,14 +1640,14 @@ files = [
 
 [[package]]
 name = "imap-data-access"
-version = "1.4.0"
+version = "1.4.1"
 description = "IMAP SDC Data Access"
 optional = false
 python-versions = ">=3.10"
 groups = ["main", "layer-idex-processing", "layer-processing"]
 files = [
-    {file = "imap_data_access-1.4.0-py3-none-any.whl", hash = "sha256:39b9ac5bf2d69223be9cc26e2d27690b1f2f7ef0fe590937b4956c75f26cf7e5"},
-    {file = "imap_data_access-1.4.0.tar.gz", hash = "sha256:15dc1a61aa3c331a0f3721306cc0dfa53fb7706613671cf1cec4e75f5573a8fa"},
+    {file = "imap_data_access-1.4.1-py3-none-any.whl", hash = "sha256:538901426b901c0a298caf3f933990c1eea9057de368903bd41eff97695b91d3"},
+    {file = "imap_data_access-1.4.1.tar.gz", hash = "sha256:63384dabb35aa97822b1e281d07cf596c0f8a75fe30034616b32e3bc9cc72e72"},
 ]
 
 [package.dependencies]
@@ -4925,4 +4925,4 @@ tool = ["alembic"]
 [metadata]
 lock-version = "2.1"
 python-versions = ">=3.11,<3.13"
-content-hash = "d128550b919362d022fc54e0cb6893470f8622c85c541d6230d48ae80c98a472"
+content-hash = "9035f2a29abe18eb04a93cd23d3213cd1094747b3e02e37870900643882680bf"
