@@ -562,7 +562,7 @@ def test_trailing_remainder_after_gap_not_merged(mock_db_session):
         }
 
 
-# Temporary (#1828): Remove once map dependencies no longer rely on daily partitions.
+# TODO (#1837): Remove once map dependencies no longer rely on daily partitions.
 PRE_MISSION_MAP_DAILY_KEYS = [
     "daily_2024-12-25T00:00:00_to_2024-12-26T00:00:00",
     "daily_2025-06-25T00:00:00_to_2025-06-26T00:00:00",
