@@ -12,6 +12,7 @@ import imap_data_access
 import spiceypy
 from boto3.dynamodb.conditions import Key
 from ialirt_ssr_processing import (
+    DAY_PARTS,
     DOWNLOAD_DIR,
     TIME_KERNELS,
     IalirtDataGapError,
@@ -39,8 +40,6 @@ SSR_INSTRUMENTS = [
     "spacecraft",
 ]
 DEFAULT_VERSION = "v001"
-# A day of these takes too long for one Lambda, so each is run per half day.
-HALF_DAY_INSTRUMENTS = {"mag", "swapi"}
 
 
 def queue_name(instrument: str) -> str:
@@ -242,8 +241,10 @@ def lambda_handler(event, context):
             queue_url = sqs_client.get_queue_url(QueueName=queue_name(instrument))[
                 "QueueUrl"
             ]
-            for half in (0, 1) if instrument in HALF_DAY_INSTRUMENTS else (None,):
-                payload = {"day": day, "version": version, "half": half}
+            # Some instruments take too long for one Lambda run per day.
+            parts = DAY_PARTS.get(instrument)
+            for part in range(parts) if parts else (None,):
+                payload = {"day": day, "version": version, "part": part}
                 # One message group per queue, so runs happen one at a time.
                 sqs_client.send_message(
                     QueueUrl=queue_url,
