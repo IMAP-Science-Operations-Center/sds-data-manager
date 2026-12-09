@@ -113,17 +113,25 @@ def test_trim_to_day():
     ]
 
 
-def test_trim_to_day_half():
-    """Test that each half day keeps only its own products."""
+def test_trim_to_day_part():
+    """Test that each part of the day keeps only its own products."""
     result = [
         {"met_in_utc": "2026-10-08T00:00:00"},
+        {"met_in_utc": "2026-10-08T05:59:59"},
+        {"met_in_utc": "2026-10-08T06:00:00"},
         {"met_in_utc": "2026-10-08T11:59:59"},
         {"met_in_utc": "2026-10-08T12:00:00"},
         {"met_in_utc": "2026-10-09T00:00:00"},
     ]
+    day = datetime(2026, 10, 8)
 
-    assert trim_to_day(result, datetime(2026, 10, 8), half=0) == result[:2]
-    assert trim_to_day(result, datetime(2026, 10, 8), half=1) == [result[2]]
+    # Halves
+    assert trim_to_day(result, day, part=0, parts=2) == result[:4]
+    assert trim_to_day(result, day, part=1, parts=2) == [result[4]]
+    # Quarters
+    assert trim_to_day(result, day, part=0, parts=4) == result[:2]
+    assert trim_to_day(result, day, part=1, parts=4) == result[2:4]
+    assert trim_to_day(result, day, part=3, parts=4) == []
 
 
 def test_format_items():
@@ -431,14 +439,14 @@ def test_trim_packets(mock_str_to_ttj2000ns):
 
 
 @patch(f"{MODULE}.str_yyyymmdd_to_ttj2000ns")
-def test_trim_packets_half(mock_str_to_ttj2000ns):
+def test_trim_packets_part(mock_str_to_ttj2000ns):
     """Test that only packets within 10 minutes of the second half day are kept."""
     mock_str_to_ttj2000ns.side_effect = [0, DAY_NS]
     minute = 60 * 10**9
     epoch = np.array([0, 700, 710, 720, 1440, 1450, 1460]) * minute
     combined = xr.Dataset(coords={"epoch": epoch})
 
-    result = trim_packets(combined, datetime(2026, 10, 8), half=1)
+    result = trim_packets(combined, datetime(2026, 10, 8), part=1, parts=2)
 
     np.testing.assert_array_equal(
         result["epoch"].values, np.array([710, 720, 1440, 1450]) * minute
@@ -650,6 +658,15 @@ def test_process_day_instruments(
     assert ("mag_hk#v001" in items) == (instrument == "mag")
 
 
+@pytest.mark.parametrize(("instrument", "part"), [("hit", 1), ("swapi", 4)])
+def test_process_day_bad_part(instrument, part):
+    """Test that a part outside the day raises before anything is processed."""
+    with pytest.raises(ValueError, match="part must be in"):
+        process_day(
+            instrument, datetime(2026, 10, 8), "v001", "https://url", MagicMock(), part
+        )
+
+
 def test_process_day_unknown_instrument(mock_process_day_inputs):
     """Test that an unknown instrument raises."""
     with pytest.raises(ValueError, match="Unknown instrument"):
@@ -666,9 +683,9 @@ def test_lambda_handler_error(mock_boto3, mock_process_day, monkeypatch, caplog)
     # Restore the global imap_data_access config after the test.
     monkeypatch.setitem(imap_data_access.config, "API_KEY", None)
 
-    lambda_handler(sqs_event({"day": "20261008", "version": "v001", "half": 1}), {})
+    lambda_handler(sqs_event({"day": "20261008", "version": "v001", "part": 1}), {})
 
-    assert "FAILED mag 20261008 v001 half=1: IalirtDataGapError: gap" in caplog.text
+    assert "FAILED mag 20261008 v001 part=1: IalirtDataGapError: gap" in caplog.text
 
 
 @patch(f"{MODULE}.process_day")
@@ -686,7 +703,7 @@ def test_lambda_handler_received_again(
 
     mock_process_day.assert_not_called()
     assert (
-        "FAILED mag 20261008 v001 half=None: RuntimeError: previous run did not finish"
+        "FAILED mag 20261008 v001 part=None: RuntimeError: previous run did not finish"
         in caplog.text
     )
 

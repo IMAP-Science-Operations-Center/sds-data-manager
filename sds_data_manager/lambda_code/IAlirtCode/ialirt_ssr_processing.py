@@ -80,8 +80,9 @@ STATUS_CADENCE_NS = 60 * 10**9
 # chunks like realtime, each with 2 extra minutes of packets on both sides.
 MAG_CHUNK_NS = 7 * 60 * 10**9
 MAG_PAD_NS = 2 * 60 * 10**9
-# A MAG day takes too long for one Lambda, so it is processed in two halves.
-HALF_DAY = timedelta(hours=12)
+# A MAG or SWAPI day takes too long for one Lambda, so it is processed in
+# this many equal parts, one Lambda run each.
+DAY_PARTS = {"mag": 2, "swapi": 4}
 SOFTWARE_VERSIONS = {
     "imap_processing": package_version("imap-processing"),
     "imap_data_access": package_version("imap-data-access"),
@@ -156,7 +157,7 @@ def check_day_coverage(combined: xr.Dataset, day: datetime) -> None:
 
 
 def trim_packets(
-    combined: xr.Dataset, day: datetime, half: int | None = None
+    combined: xr.Dataset, day: datetime, part: int | None = None, parts: int = 1
 ) -> xr.Dataset:
     """Keep only the packets needed to process the day.
 
@@ -171,9 +172,11 @@ def trim_packets(
         sorted by epoch.
     day : datetime
         The day being processed.
-    half : int, optional
-        0 for the first 12 hours of the day, 1 for the last 12 hours,
-        None for the whole day.
+    part : int, optional
+        Which part of the day to keep, from 0 to parts - 1. None for the
+        whole day.
+    parts : int
+        The number of equal parts the day is split into.
 
     Returns
     -------
@@ -183,9 +186,10 @@ def trim_packets(
     buffer = int(BOUNDARY_BUFFER.total_seconds() * 1e9)
     day_start = str_yyyymmdd_to_ttj2000ns(f"{day:%Y%m%d}")
     day_end = str_yyyymmdd_to_ttj2000ns(f"{day + timedelta(days=1):%Y%m%d}")
-    if half is not None:
-        day_start += half * int(HALF_DAY.total_seconds() * 1e9)
-        day_end = day_start + int(HALF_DAY.total_seconds() * 1e9)
+    if part is not None:
+        part_ns = int(timedelta(days=1).total_seconds() * 1e9) // parts
+        day_start += part * part_ns
+        day_end = day_start + part_ns
     return combined.sel(epoch=slice(day_start - buffer, day_end + buffer))
 
 
@@ -436,7 +440,7 @@ def process_spacecraft_status(combined: xr.Dataset) -> list[dict]:
 
 
 def trim_to_day(
-    result: list[dict], day: datetime, half: int | None = None
+    result: list[dict], day: datetime, part: int | None = None, parts: int = 1
 ) -> list[dict]:
     """Keep only products with met_in_utc within the day.
 
@@ -449,9 +453,11 @@ def trim_to_day(
         Data products with a met_in_utc key.
     day : datetime
         The day being processed.
-    half : int, optional
-        0 for the first 12 hours of the day, 1 for the last 12 hours,
-        None for the whole day.
+    part : int, optional
+        Which part of the day to keep, from 0 to parts - 1. None for the
+        whole day.
+    parts : int
+        The number of equal parts the day is split into.
 
     Returns
     -------
@@ -459,9 +465,10 @@ def trim_to_day(
         Data products within [day, day + 1).
     """
     day_end = day + timedelta(days=1)
-    if half is not None:
-        day += half * HALF_DAY
-        day_end = day + HALF_DAY
+    if part is not None:
+        part_length = timedelta(days=1) / parts
+        day += part * part_length
+        day_end = day + part_length
     start = day.strftime("%Y-%m-%dT%H:%M:%S")
     end = day_end.strftime("%Y-%m-%dT%H:%M:%S")
     return [item for item in result if start <= item["met_in_utc"] < end]
@@ -687,7 +694,7 @@ def process_day(  # noqa: PLR0912
     version: str,
     url: str,
     table,
-    half: int | None = None,
+    part: int | None = None,
 ):
     """Process one day of I-ALiRT SSR data for one instrument.
 
@@ -703,10 +710,15 @@ def process_day(  # noqa: PLR0912
         The IMAP data access API URL.
     table : dynamodb.Table
         The SSR DynamoDB table.
-    half : int, optional
-        0 for the first 12 hours of the day, 1 for the last 12 hours,
+    part : int, optional
+        Which part of the day to process, from 0 to DAY_PARTS[instrument] - 1.
         None for the whole day.
     """
+    # A part outside the day would process and write a neighboring day.
+    parts = DAY_PARTS.get(instrument, 1)
+    if part is not None and not 0 <= part < parts:
+        raise ValueError(f"part must be in 0..{parts - 1} for {instrument}, got {part}")
+
     # /tmp persists between warm invocations. Clear it first in case a
     # previous invocation failed or timed out before cleaning up.
     shutil.rmtree(DOWNLOAD_DIR, ignore_errors=True)
@@ -741,7 +753,7 @@ def process_day(  # noqa: PLR0912
         else:
             combined = parse_packets(query_filenames(day), DOWNLOAD_DIR)
             check_day_coverage(combined, day)
-            combined = trim_packets(combined, day, half)
+            combined = trim_packets(combined, day, part, parts)
             if instrument == "mag":
                 result, ancillary_files = process_mag(combined, day, DOWNLOAD_DIR)
             elif instrument == "hit":
@@ -763,7 +775,7 @@ def process_day(  # noqa: PLR0912
             if not (any(result) and all(result)):
                 logger.info("No %s products for %s %s", instrument, day, version)
                 return
-            result = trim_to_day(result, day, half)
+            result = trim_to_day(result, day, part, parts)
             logger.info("[%s] results populated for [%s]", len(result), instrument)
             items += format_items(result, instrument, version, kernel_set_key)
             if instrument == "mag":
@@ -794,8 +806,8 @@ def lambda_handler(event, context):
     ----------
     event : dict
         An SQS event with one record. Its body is
-        {"day": "YYYYMMDD", "version": "v001"}, plus "half": 0 or 1 to
-        process only half of the day.
+        {"day": "YYYYMMDD", "version": "v001"}, plus "part" to process only
+        that part of the day (see DAY_PARTS).
     context : LambdaContext
         This object provides methods and properties that provide
         information about the invocation, function,
@@ -819,7 +831,7 @@ def lambda_handler(event, context):
 
     day = datetime.strptime(body["day"], "%Y%m%d")
     version = body["version"]
-    half = body.get("half")
+    part = body.get("part")
 
     # Failures are logged and not raised, so SQS deletes the message instead
     # of retrying it and holding up the next day.
@@ -832,14 +844,14 @@ def lambda_handler(event, context):
             Name=os.environ["SSM_API_KEY_PARAMETER"], WithDecryption=True
         )
         imap_data_access.config["API_KEY"] = ssm_response["Parameter"]["Value"]
-        process_day(instrument, day, version, url, table, half)
+        process_day(instrument, day, version, url, table, part)
     except Exception as e:
         logger.error(
-            "FAILED %s %s %s half=%s: %s: %s",
+            "FAILED %s %s %s part=%s: %s: %s",
             instrument,
             body["day"],
             version,
-            half,
+            part,
             type(e).__name__,
             e,
         )
