@@ -39,6 +39,8 @@ SSR_INSTRUMENTS = [
     "spacecraft",
 ]
 DEFAULT_VERSION = "v001"
+# A day of these takes too long for one Lambda, so each is run per half day.
+HALF_DAY_INSTRUMENTS = {"mag", "swapi"}
 
 
 def queue_name(instrument: str) -> str:
@@ -240,8 +242,7 @@ def lambda_handler(event, context):
             queue_url = sqs_client.get_queue_url(QueueName=queue_name(instrument))[
                 "QueueUrl"
             ]
-            # A MAG day takes too long for one Lambda, so it is run per half day.
-            for half in (0, 1) if instrument == "mag" else (None,):
+            for half in (0, 1) if instrument in HALF_DAY_INSTRUMENTS else (None,):
                 payload = {"day": day, "version": version, "half": half}
                 # One message group per queue, so runs happen one at a time.
                 sqs_client.send_message(

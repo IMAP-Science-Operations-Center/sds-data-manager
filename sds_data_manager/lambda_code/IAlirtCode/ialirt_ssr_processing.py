@@ -80,7 +80,8 @@ STATUS_CADENCE_NS = 60 * 10**9
 # chunks like realtime, each with 2 extra minutes of packets on both sides.
 MAG_CHUNK_NS = 7 * 60 * 10**9
 MAG_PAD_NS = 2 * 60 * 10**9
-# A MAG day takes too long for one Lambda, so it is processed in two halves.
+# A MAG or SWAPI day takes too long for one Lambda, so it is processed in two
+# halves.
 HALF_DAY = timedelta(hours=12)
 SOFTWARE_VERSIONS = {
     "imap_processing": package_version("imap-processing"),
