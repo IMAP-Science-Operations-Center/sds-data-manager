@@ -975,19 +975,16 @@ class IMAPJobHandler:
             # Update our new cursor marker only once this event is processable.
             last_event_id = max(last_event_id, record.storage_id)
 
-            # Kick off jobs in a range around the file
-            # TODO: This is probably too broad. But for now, this
-            # is probably fine unless we start getting timeouts.
-            if dependency.dependency_query_time_range:
-                time_range = int(dependency.dependency_query_time_range[0][0])
-                up_start = up_start + datetime.timedelta(days=-time_range)
-                up_end = up_end + datetime.timedelta(days=time_range)
-
-            # Calculate overlap between the dependency file and this file
-            target_partitions = self._get_overlapping_target_partitions(
-                upstream_partition_key, up_start, up_end, context.instance
+            partitions_to_run.extend(
+                self._target_partitions_for_event(
+                    context,
+                    dependency,
+                    upstream_partition_key,
+                    up_start,
+                    up_end,
+                    existing_target_partitions,
+                )
             )
-            partitions_to_run.extend(target_partitions)
 
             # To keep the sensor short, we'll force it to stop after 30 seconds.
             if (time.time() - sensor_start_time) > 30:
@@ -998,7 +995,36 @@ class IMAPJobHandler:
 
         cursors[dep_name] = last_event_id
 
-        return partitions_to_run
+        # Neighboring events can select the same partition; request it once.
+        return list(dict.fromkeys(partitions_to_run))
+
+    def _target_partitions_for_event(
+        self,
+        context,
+        dependency: DependencyNode,
+        upstream_partition_key: str,
+        up_start: datetime.datetime,
+        up_end: datetime.datetime,
+        existing_target_partitions: set[str],
+    ) -> list[str]:
+        """Return the target partitions one new upstream materialization selects.
+
+        ``existing_target_partitions`` holds the registered target partitions
+        when the input shares this job's partition definition, and is empty
+        otherwise. Subclasses override this to select partitions differently.
+        """
+        # Kick off jobs in a range around the file
+        # TODO: This is probably too broad. But for now, this
+        # is probably fine unless we start getting timeouts.
+        if dependency.dependency_query_time_range:
+            time_range = int(dependency.dependency_query_time_range[0][0])
+            up_start = up_start + datetime.timedelta(days=-time_range)
+            up_end = up_end + datetime.timedelta(days=time_range)
+
+        # Calculate overlap between the dependency file and this file
+        return self._get_overlapping_target_partitions(
+            upstream_partition_key, up_start, up_end, context.instance
+        )
 
     def get_ancillary_files_inputs(
         self, session, target_start: datetime.datetime, target_end: datetime.datetime

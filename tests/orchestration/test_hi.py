@@ -8,12 +8,25 @@ sds_data_manager/orchestration/custom_behavior/hi.py, which should:
     edge of its nominal window (target+4) is not yet in PointingTable
   - proceed when it doesn't have enough future neighbors, but the target+4
     pointing is in PointingTable, so there is nothing more to wait for
+
+They also cover the goodtimes kickoff sensor, which widens a new L1B DE at
+repoint N to the registered goodtimes partitions within the DE input's
+`Knp` date_range.
 """
 
 import datetime
+from unittest.mock import MagicMock, patch
 
 import pytest
-from dagster import AssetKey, AssetMaterialization, build_asset_context
+from dagster import (
+    AssetKey,
+    AssetMaterialization,
+    DagsterRunStatus,
+    build_asset_context,
+    build_sensor_context,
+    instance_for_test,
+)
+from dagster._core.test_utils import create_run_for_test
 
 from sds_data_manager.lambda_code.SDSCode.database import models
 from sds_data_manager.orchestration import imap_job
@@ -21,7 +34,7 @@ from sds_data_manager.orchestration.custom_behavior.hi import HiGoodtimesJob
 from sds_data_manager.orchestration.dagster_utilities import (
     parse_dates_from_partition_key,
 )
-from sds_data_manager.orchestration.imap_dagster import job_handlers
+from sds_data_manager.orchestration.imap_dagster import defs, job_handlers
 
 TARGET_REPOINT = 3
 TARGET_PARTITION = "repoint3_2026-01-03T00:00:00_to_2026-01-03T23:59:59"
@@ -240,3 +253,130 @@ def test_hi_goodtimes_waits_for_inprogress_neighbor(
 
     with pytest.raises(imap_job.MissingDependenciesError, match="in progress"):
         job.get_science_files_inputs(context, target_start, target_end)
+
+
+def _run_goodtimes_sensor(instance, sensor: str) -> list[str]:
+    """Run one tick of a goodtimes kickoff sensor and return requested partitions."""
+    kickoff_sensor = defs.get_sensor_def(f"hi_l1b_{sensor}goodtimes_kickoff_sensor")
+    mock_session = MagicMock()
+    mock_session.query.return_value.filter.return_value.all.return_value = []
+    with patch("sds_data_manager.orchestration.imap_job.db.Session") as session_factory:
+        session_factory.return_value.__enter__.return_value = mock_session
+        session_factory.return_value.__exit__.return_value = False
+        requests = list(kickoff_sensor(build_sensor_context(instance=instance)))
+    return sorted(request.partition_key for request in requests)
+
+
+@pytest.mark.parametrize(("sensor", "dagster_job_name"), SENSOR_JOBS)
+def test_hi_goodtimes_sensor_requests_registered_neighbor_window(
+    sensor, dagster_job_name
+):
+    """A new DE at repoint N requests goodtimes for registered repoints N-8..N+8.
+
+    Repoint 7 already has a successful goodtimes run, as a repoint that skipped
+    while waiting for later DE does; it must still be requested.
+    """
+    with instance_for_test() as instance:
+        instance.add_dynamic_partitions(
+            "repoint_partitions", [_repoint_partition(n) for n in range(1, 20)]
+        )
+        create_run_for_test(
+            instance,
+            job_name=dagster_job_name,
+            status=DagsterRunStatus.SUCCESS,
+            tags={"dagster/partition": _repoint_partition(7)},
+        )
+        _materialize(instance, f"hi_l1b_{sensor}de", 10, _de_filename(10, sensor))
+
+        requested = _run_goodtimes_sensor(instance, sensor)
+
+    assert requested == sorted(_repoint_partition(n) for n in range(2, 19))
+
+
+@pytest.mark.parametrize(("sensor", "dagster_job_name"), SENSOR_JOBS)
+def test_hi_goodtimes_sensor_requests_overlapping_windows_once(
+    sensor, dagster_job_name
+):
+    """Two new DE in one tick request each repoint in their windows once."""
+    with instance_for_test() as instance:
+        instance.add_dynamic_partitions(
+            "repoint_partitions", [_repoint_partition(n) for n in range(1, 21)]
+        )
+        _materialize(instance, f"hi_l1b_{sensor}de", 10, _de_filename(10, sensor))
+        _materialize(instance, f"hi_l1b_{sensor}de", 11, _de_filename(11, sensor))
+
+        requested = _run_goodtimes_sensor(instance, sensor)
+
+    assert requested == sorted(_repoint_partition(n) for n in range(2, 20))
+
+
+@pytest.mark.parametrize(("sensor", "dagster_job_name"), SENSOR_JOBS)
+def test_hi_goodtimes_sensor_skips_unregistered_neighbors(sensor, dagster_job_name):
+    """Repoints in the window with no goodtimes partition are not requested."""
+    with instance_for_test() as instance:
+        instance.add_dynamic_partitions(
+            "repoint_partitions", [_repoint_partition(n) for n in (6, 10, 12, 30)]
+        )
+        _materialize(instance, f"hi_l1b_{sensor}de", 10, _de_filename(10, sensor))
+
+        requested = _run_goodtimes_sensor(instance, sensor)
+
+    assert requested == sorted(_repoint_partition(n) for n in (6, 10, 12))
+
+
+@pytest.mark.parametrize(("sensor", "dagster_job_name"), SENSOR_JOBS)
+def test_hi_goodtimes_sensor_window_from_date_range(
+    monkeypatch, sensor, dagster_job_name
+):
+    """A date_range of 12np widens the window to N-12..N+12."""
+    de_input = next(
+        dependency
+        for dependency in _hi_goodtimes_job(dagster_job_name).job_config.inputs
+        if dependency.descriptor == f"{sensor}-de"
+    )
+    monkeypatch.setattr(de_input, "dependency_query_time_range", ["12np"])
+    with instance_for_test() as instance:
+        instance.add_dynamic_partitions(
+            "repoint_partitions", [_repoint_partition(n) for n in range(1, 28)]
+        )
+        _materialize(instance, f"hi_l1b_{sensor}de", 14, _de_filename(14, sensor))
+
+        requested = _run_goodtimes_sensor(instance, sensor)
+
+    assert requested == sorted(_repoint_partition(n) for n in range(2, 27))
+
+
+@pytest.mark.parametrize(("sensor", "dagster_job_name"), SENSOR_JOBS)
+def test_hi_goodtimes_sensor_input_without_date_range(sensor, dagster_job_name):
+    """An input without a date_range requests only its own repoint."""
+    with instance_for_test() as instance:
+        instance.add_dynamic_partitions(
+            "repoint_partitions", [_repoint_partition(n) for n in range(1, 20)]
+        )
+        _materialize(
+            instance,
+            f"hi_l1b_{sensor}hk",
+            10,
+            f"imap_hi_l1b_{sensor}-hk_20260110-repoint00010_v001.cdf",
+        )
+
+        requested = _run_goodtimes_sensor(instance, sensor)
+
+    assert requested == [_repoint_partition(10)]
+
+
+@pytest.mark.parametrize(
+    ("partition_key", "expected"),
+    [
+        (_repoint_partition(12), 12),
+        ("2026-01-12T00:00:00_to_2026-01-12T23:59:59", None),
+        ("repointab_2026-01-12T00:00:00_to_2026-01-12T23:59:59", None),
+    ],
+)
+def test_repoint_number(partition_key, expected):
+    """Keys without a repoint number parse to None, so the sensor skips them."""
+    from sds_data_manager.orchestration.custom_behavior.hi import (
+        _repoint_number,
+    )
+
+    assert _repoint_number(partition_key) == expected
