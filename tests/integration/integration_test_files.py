@@ -37,13 +37,13 @@ PROD_SOURCE_FILE_PATHS = [
     # Level 0
     "imap/glows/l0/2026/01/imap_glows_l0_raw_20260101-repoint00096_v001.0002.pkts",
     # Ancillary
-    "imap/ancillary/glows/imap_glows_pipeline-settings_20251112_v002.json",
-    "imap/ancillary/glows/imap_glows_l1b-exclusions-by-instr-team_20251112_v003.dat",
+    "imap/ancillary/glows/imap_glows_pipeline-settings_20251112_v004.json",
+    "imap/ancillary/glows/imap_glows_l1b-exclusions-by-instr-team_20251112_v005.dat",
     "imap/ancillary/glows/imap_glows_l1b-map-of-excluded-regions_20251112_v001.dat",
     "imap/ancillary/glows/imap_glows_l1b-map-of-uv-sources_20250923_v001.dat",
-    "imap/ancillary/glows/imap_glows_l1b-suspected-transients_20251112_v002.dat",
+    "imap/ancillary/glows/imap_glows_l1b-suspected-transients_20251112_v003.dat",
     "imap/ancillary/glows/imap_glows_l1b-conversion-table-for-anc-data_20251112_v001.json",
-    "imap/ancillary/glows/imap_glows_l2-calibration_20251112_v004.dat",
+    "imap/ancillary/glows/imap_glows_l2-calibration_20251112_v006.dat",
     "imap/ancillary/glows/imap_glows_l3a-time-dep-bckgrd_20251112_v001.dat",
     "imap/ancillary/glows/imap_glows_l3a-map-of-extra-helio-bckgrd_20251112_v001.dat",
 ]
