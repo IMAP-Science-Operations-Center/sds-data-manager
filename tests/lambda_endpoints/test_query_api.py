@@ -59,6 +59,10 @@ def expected_response():
                 "cr": None,
                 "crid": None,
                 "released": True,
+                "nominal_coverage_start": None,
+                "nominal_coverage_end": None,
+                "dependency_file": None,
+                "dependency_hash": None,
             }
         ]
     )
@@ -363,6 +367,10 @@ def expected_response_ancillary_table():
                 "extension": "csv",
                 "ingestion_date": "20210101 10:13:12",
                 "released": True,
+                "nominal_coverage_start": None,
+                "nominal_coverage_end": None,
+                "dependency_file": None,
+                "dependency_hash": None,
             }
         ]
     )

@@ -182,6 +182,16 @@ class ScienceFileBase:
     cr = Column(Integer, nullable=True)
     crid = Column(String, nullable=True)
     released = Column(Boolean, nullable=False, default=False)
+    # The half-open span [nominal_coverage_start, nominal_coverage_end) that the
+    # file nominally covers (its processing window, not the span of its data), in
+    # UTC. NULL until it can be worked out. See "File coverage" in
+    # docs/imap-architecture.md.
+    nominal_coverage_start = Column(DateTime(timezone=True), nullable=True)
+    nominal_coverage_end = Column(DateTime(timezone=True), nullable=True)
+    # The dependency file, and its hash, of the job that made the file. NULL for
+    # files no job made (step 2g of the dependency-orchestration plan fills these).
+    dependency_file = Column(String, nullable=True)
+    dependency_hash = Column(String(8), nullable=True)
 
     @declared_attr
     def __table_args__(cls):  # noqa: N805
@@ -258,9 +268,23 @@ class AncillaryFileBase:
 
 
 class AncillaryFiles(AncillaryFileBase, Base):
-    """Ancillary files table."""
+    """Ancillary files table.
+
+    Unlike ReleaseFiles, it records each file's coverage and provenance. A NULL
+    nominal_coverage_end on an ancillary file means the file states no end date.
+    """
 
     __tablename__ = "ancillary_files"
+    # The half-open span [nominal_coverage_start, nominal_coverage_end) that the
+    # file nominally covers (its processing window, not the span of its data), in
+    # UTC. NULL until it can be worked out. See "File coverage" in
+    # docs/imap-architecture.md.
+    nominal_coverage_start = Column(DateTime(timezone=True), nullable=True)
+    nominal_coverage_end = Column(DateTime(timezone=True), nullable=True)
+    # The dependency file, and its hash, of the job that made the file. NULL for
+    # files no job made (step 2g of the dependency-orchestration plan fills these).
+    dependency_file = Column(String, nullable=True)
+    dependency_hash = Column(String(8), nullable=True)
 
 
 class ReleaseFiles(AncillaryFileBase, Base):
