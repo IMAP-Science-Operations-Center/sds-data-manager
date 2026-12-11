@@ -1,5 +1,6 @@
 """API utils."""
 
+import datetime
 import logging
 from collections.abc import Sequence
 
@@ -9,6 +10,13 @@ from ..database.models import FILE_ID_COLUMNS, ScienceFiles
 
 logger = logging.getLogger()
 logger.setLevel(logging.INFO)
+
+
+def utc_isoformat(value: datetime.datetime) -> str:
+    """Return a datetime as an ISO 8601 string in UTC, treating naive values as UTC."""
+    if value.tzinfo is None:
+        value = value.replace(tzinfo=datetime.timezone.utc)
+    return value.astimezone(datetime.timezone.utc).isoformat()
 
 
 def is_authenticated_user(event):
