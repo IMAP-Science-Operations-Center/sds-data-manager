@@ -26,6 +26,9 @@ class MapJob(imap_job.IMAPJobHandler):
     def __init__(self, job, allowed_days: list[int], allowed_hours: list[int]):
         """Initialize the handler, overriding sensor and run parameters.
 
+        The sensor will request a run for every combination of the allowed
+        days and hours.
+
         allowed_days: list of integer weekday numbers when the job will run
             (Monday is day 0)
         allowed_hours: list of integer hours when the job will run
@@ -149,8 +152,8 @@ class L3MapJob(MapJob):
         """Initialize the handler, setting the allowed days and hours."""
         super().__init__(
             job,
-            allowed_days=list(range(7)),  # run daily
-            allowed_hours=[17],
+            allowed_days=[0],  # run on Monday only
+            allowed_hours=[9],
         )
 
 
@@ -164,6 +167,6 @@ class L3CombinedMapJob(MapJob):
         """Initialize the handler, setting the allowed days and hours."""
         super().__init__(
             job,
-            allowed_days=list(range(7)),  # run daily
-            allowed_hours=[19],
+            allowed_days=[0],  # run on Monday only
+            allowed_hours=[11],
         )
