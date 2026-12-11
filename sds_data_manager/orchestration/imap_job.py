@@ -828,7 +828,7 @@ class IMAPJobHandler:
                     and this dependency does not trigger new processing."""
                 )
 
-    def trigger_from_new_non_science_inputs(
+    def trigger_from_new_non_science_inputs(  # noqa: PLR0912
         self,
         context,
         dependency,
@@ -899,6 +899,17 @@ class IMAPJobHandler:
                 for file in new_files:
                     min_dt = getattr(file, datetime_start_column)
                     max_dt = getattr(file, datetime_end_column)
+                    # An ancillary file can have a null end date indicating it is
+                    # valid through the current time.
+                    if table == models.AncillaryFiles:
+                        if not max_dt:
+                            max_dt = datetime.datetime.now(datetime.timezone.utc)
+                        else:
+                            # Ancillary end dates are inclusive: a file ending 20260101
+                            # is valid through all of 2026-01-01, but is stored as
+                            # 2026-01-01T00:00:00. get_affected_partitions expects an
+                            # exclusive end, so add one day.
+                            max_dt += datetime.timedelta(days=1)
                     if not min_dt or not max_dt:
                         continue
                     partitions = dagster_utilities.get_affected_partitions(
