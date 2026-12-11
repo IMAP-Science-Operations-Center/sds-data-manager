@@ -157,6 +157,16 @@ How the `released` flag is enforced:
 
 - Requests on the `/api-key` and `/authorized` routes can see every file. Other requests can only query released files ([`query_api.py`](../sds_data_manager/lambda_code/SDSCode/api_lambdas/query_api.py)), and downloading an unreleased file returns `403` ([`download_api.py`](../sds_data_manager/lambda_code/SDSCode/api_lambdas/download_api.py)).
 - `released` defaults to `False` for science and quicklook files, and to `True` for ancillary, SPICE, spin, repoint, and small forces files ([`models.py`](../sds_data_manager/lambda_code/SDSCode/database/models.py)).
+- **The `released` flag is also recorded on S3 objects** as the tag `released=true`. Science objects receive the tag when released; ancillary objects receive it during ingestion because they are public immediately. A science row that's deleted and added back starts unreleased, and stays private until the release that covered it is run again; the tag is the record that it was released. See [Released Tags in S3](#released-tags-in-s3).
+
+### Released Tags in S3
+
+The database is the record of which science files are released, so each released science file's S3 object also carries the tag `released=true` ([`release_tags.py`](../sds_data_manager/lambda_code/SDSCode/release_tags.py)). Ancillary files are public immediately, and the indexer sets the same tag on their S3 objects as they are ingested. The data bucket replicates tags to its backup bucket, so the record survives there too.
+
+- **The release API adds the tag** to every file a release flags, after the release is committed, so a tag never claims a file is released when the database doesn't. Other tags on the object are kept. A file it can't tag is still released; the response says how many couldn't be tagged.
+- **The indexer tags ancillary objects** as part of ingestion, because ancillary files are public immediately. Release manifest files under `imap/release/` are not tagged by this path.
+- **Files released before the tag existed**, or that the release API couldn't tag, are tagged with [`scripts/release/tag_released_files_in_s3.py`](../scripts/release/tag_released_files_in_s3.py). It reads the released files from the database and skips any that are already tagged, so it's safe to re-run. Run it with `--dry-run` first; see its docstring for usage.
+- **Un-releasing must remove the tag.** Un-release isn't supported yet. When it is, it has to remove `released=true` from each file it un-releases, or the tag would still say the file is released.
 
 ## SPDF Archival
 

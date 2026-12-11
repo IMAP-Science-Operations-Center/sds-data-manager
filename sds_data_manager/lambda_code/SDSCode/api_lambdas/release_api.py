@@ -3,7 +3,9 @@
 import datetime
 import json
 import logging
+import os
 
+import boto3
 import imap_data_access
 from imap_data_access.file_validation import (
     generate_imap_file_path,
@@ -12,6 +14,7 @@ from sqlalchemy import and_, func, literal, or_, select
 
 from ..database import database as db
 from ..database import models
+from ..release_tags import tag_all_released
 from ..spice_utilities import download_from_s3
 from .utils import build_latest_version_query
 
@@ -365,6 +368,7 @@ def release_type_handler(query_params):
         # Read all lines in manifest file. We don't use numpy or pandas here
         # because library will make lambda layer exceed its size limit.
         all_lines = manifest_path.read_text(encoding="utf-8").splitlines()
+        released_paths = []
         for line in all_lines:
             if (parsed_line := parse_manifest_line(line)) is None:
                 continue  # Skip comment, empty, or header lines
@@ -374,29 +378,71 @@ def release_type_handler(query_params):
             if not release_flag:
                 continue
             logger.info(f"Releasing files for line: {line}")
+            released_rows = []
             if data_type == "all":
                 # Release all data for given instrument for the date
                 # range, including both ancillary and all data levels.
                 # Eg. hit, all, all, true
-                latest_science_release(
+                released_rows += latest_science_release(
                     session=session, start_date=start_date, end_date=end_date, line=line
                 )
-                latest_ancillary_release(session, start_date, end_date, line)
+                released_rows += latest_ancillary_release(
+                    session, start_date, end_date, line
+                )
             elif data_type == "ancillary":
-                latest_ancillary_release(session, start_date, end_date, line)
+                released_rows += latest_ancillary_release(
+                    session, start_date, end_date, line
+                )
             else:
-                latest_science_release(
+                released_rows += latest_science_release(
                     session=session, start_date=start_date, end_date=end_date, line=line
                 )
+            released_paths.extend(row.file_path for row in released_rows)
 
         session.commit()
 
-        return {
-            "statusCode": 200,
-            "body": json.dumps(
-                f"Successfully released data per specification in {manifest_file}"
-            ),
-        }
+    # Tag the released objects in S3 only once the release is committed, so a
+    # tag never claims a file is released when the database doesn't.
+    tag_failures = tag_released_objects(released_paths)
+    message = f"Successfully released data per specification in {manifest_file}"
+    if tag_failures:
+        message += (
+            f". {len(tag_failures)} released files couldn't be tagged in S3; run "
+            "scripts/release/tag_released_files_in_s3.py to tag them"
+        )
+    return {"statusCode": 200, "body": json.dumps(message)}
+
+
+def tag_released_objects(file_paths: list[str]) -> dict[str, str]:
+    """Add the ``released=true`` tag to released files' S3 objects.
+
+    A failure is logged and returned, and never fails the release: the database
+    is what makes a file public. The tag is a copy of that, so a lost row can be
+    restored as released.
+
+    Parameters
+    ----------
+    file_paths : list[str]
+        The S3 keys of the files just released.
+
+    Returns
+    -------
+    dict[str, str]
+        ``{key: error}`` for every file that couldn't be tagged.
+    """
+    if not file_paths:
+        return {}
+    try:
+        tagged, failures = tag_all_released(
+            boto3.client("s3"), os.environ["S3_BUCKET"], sorted(set(file_paths))
+        )
+    except Exception as error:
+        logger.exception("Couldn't tag the released files in S3")
+        return {path: str(error) for path in file_paths}
+    logger.info(f"Tagged {len(tagged)} newly released files in S3")
+    for path, error in failures.items():
+        logger.error(f"Couldn't tag {path} as released in S3: {error}")
+    return failures
 
 
 def early_release_type_handler(query_params):
