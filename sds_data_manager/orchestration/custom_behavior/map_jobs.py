@@ -152,7 +152,7 @@ class L3MapJob(MapJob):
         """Initialize the handler, setting the allowed days and hours."""
         super().__init__(
             job,
-            allowed_days=list(range(7)),  # run daily
+            allowed_days=[0],  # run on Monday only
             allowed_hours=[9],
         )
 
@@ -167,6 +167,6 @@ class L3CombinedMapJob(MapJob):
         """Initialize the handler, setting the allowed days and hours."""
         super().__init__(
             job,
-            allowed_days=list(range(7)),  # run daily
+            allowed_days=[0],  # run on Monday only
             allowed_hours=[11],
         )
