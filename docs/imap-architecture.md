@@ -149,6 +149,9 @@ Jobs and assets are **not** hand-written per data product — they are generated
 
 We provide APIs to query databases and download specific data products.
 - **API Gateway**: Handles incoming requests for file queries, downloads, and uploads.
+- **Pointing lookup** (`pointing_table_api.py`): `GET /pointing-table?repoint_id=100` returns that pointing's `PointingTable` row as a JSON object (`pointing_id`, `pointing_start_utc`, `pointing_end_utc`, `repoint_start_utc`, `repoint_end_utc`). Times are ISO 8601 strings in UTC, or null until a repoint file gives them. It returns `404` if the table doesn't have the pointing yet.
+  - The pointing runs from the end of maneuver `repoint_id` to the end of the next maneuver. `repoint_start_utc` and `repoint_end_utc` are the times of that next maneuver, not of maneuver `repoint_id`. `imap_data_access.Repoint` uses similar names (`repoint_start`, `repoint_end`) for maneuver `repoint_id`'s own times, so don't map one onto the other.
+  - `/repoint-table` is a different endpoint. It lists repoint files, and imap-data-access uses it to find the newest one.
 - **Authentication**: Managed via API keys distributed to users.
 - **`imap-data-access`**: An external maintained Python library summarizing API integrations for end users.
 
