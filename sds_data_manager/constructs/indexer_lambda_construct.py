@@ -28,6 +28,7 @@ class IndexerLambda(Construct):
         rds_security_group,
         data_bucket,
         layers: list,
+        data_access_url: str = "",
         **kwargs,
     ) -> None:
         """IndexerLambda Construct.
@@ -52,6 +53,10 @@ class IndexerLambda(Construct):
             The data bucket
         layers : list
             List of Lambda layers cdk.cdfnOutput names
+        data_access_url : str, optional
+            The SDC API to look up pointing times in, e.g.
+            https://api.dev.imap-mission.com. imap-data-access uses production when
+            this is empty.
         kwargs : dict
             Keyword arguments
 
@@ -67,14 +72,16 @@ class IndexerLambda(Construct):
             runtime=lambda_.Runtime.PYTHON_3_12,
             timeout=cdk.Duration.minutes(1),
             memory_size=1000,
-            allow_public_subnet=True,
             vpc=vpc,
+            # The subnets need internet access: working out a file's coverage can
+            # look up pointing times through the SDC API.
             vpc_subnets=vpc_subnets,
             security_groups=[rds_security_group],
             environment={
                 "DATA_TRACKER_INDEX": "data_tracker",
                 "S3_BUCKET": data_bucket.bucket_name,
                 "SECRET_NAME": db_secret_name,
+                "IMAP_DATA_ACCESS_URL": data_access_url,
             },
             layers=layers,
         )
@@ -144,6 +151,7 @@ class SPICEIndexerLambda(Construct):
         layers: list,
         rds_security_group,
         data_bucket: s3.Bucket,
+        data_access_url: str = "",
         **kwargs,
     ) -> None:
         """Construct the EFS lambdas.
@@ -169,9 +177,10 @@ class SPICEIndexerLambda(Construct):
         data_bucket : obj
             The data bucket
         data_access_url : str, optional
-            The data access URL to use for this job, by default the empty string.
-            You should set this to the appropriate API endpoint, e.g.
-            https://api.dev.imap-mission.com
+            The SDC API to look up pointing times in, when filling in the coverage
+            of files that were waiting for a new repoint file, e.g.
+            https://api.dev.imap-mission.com. imap-data-access uses production when
+            this is empty.
         kwargs : dict
             Keyword arguments
 
@@ -212,9 +221,17 @@ class SPICEIndexerLambda(Construct):
             role=efs_lambda_role,
             description="""Lambda that writes SPICE files to the EFS and indexes
                            them in our database.""",
-            # Access to the EFS requires to be within the VPC
+            # Access to the EFS requires to be within the VPC. The subnets also need
+            # internet access: filling in coverage after a new repoint file looks
+            # up pointing times through the SDC API.
             vpc=vpc,
-            timeout=cdk.Duration.minutes(1),
+            vpc_subnets=ec2.SubnetSelection(
+                subnet_type=ec2.SubnetType.PRIVATE_WITH_EGRESS
+            ),
+            # Indexing a file takes seconds. The rest is room for filling in the
+            # coverage of rows that were waiting for a new repoint file, which can
+            # be many after an outage; the fill stops before the timeout.
+            timeout=cdk.Duration.minutes(15),
             architecture=lambda_.Architecture.X86_64,
             layers=layers,
             # some kernels were larger than 512MB and need more space
@@ -225,6 +242,7 @@ class SPICEIndexerLambda(Construct):
                 "IMAP_DATA_DIR": "/tmp",  # noqa: S108
                 "SECRET_NAME": db_secret_name,
                 "S3_BUCKET": data_bucket.bucket_name,
+                "IMAP_DATA_ACCESS_URL": data_access_url,
             },
         )
 
@@ -279,6 +297,7 @@ class IDEXL0IndexerLambda(Construct):
         vpc_subnets,
         rds_security_group,
         data_bucket,
+        data_access_url: str = "",
         **kwargs,
     ) -> None:
         """IDEX IndexerLambda Construct.
@@ -299,6 +318,10 @@ class IDEXL0IndexerLambda(Construct):
             The RDS security group
         data_bucket : obj
             The data bucket
+        data_access_url : str, optional
+            The SDC API to look up pointing times in, e.g.
+            https://api.dev.imap-mission.com. imap-data-access uses production when
+            this is empty.
         kwargs : dict
             Keyword arguments
 
@@ -317,14 +340,16 @@ class IDEXL0IndexerLambda(Construct):
             timeout=cdk.Duration.minutes(1),
             memory_size=1000,
             architecture=lambda_.Architecture.X86_64,
-            allow_public_subnet=True,
             vpc=vpc,
+            # The subnets need internet access: working out a file's coverage can
+            # look up pointing times through the SDC API.
             vpc_subnets=vpc_subnets,
             security_groups=[rds_security_group],
             environment={
                 "IMAP_DATA_DIR": "/tmp",  # noqa: S108
                 "S3_BUCKET": data_bucket.bucket_name,
                 "SECRET_NAME": db_secret_name,
+                "IMAP_DATA_ACCESS_URL": data_access_url,
             },
         )
 
