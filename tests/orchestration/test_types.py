@@ -1,14 +1,18 @@
 """Tests for classes in types.py."""
 
 from datetime import datetime, timezone
+from unittest.mock import Mock
 
 import pytest
+from dagster import (
+    AssetExecutionContext,
+)
 
 from sds_data_manager.orchestration.maps_utils import (
     _CADENCE_TYPES,
     FIRST_MAP_START_DATE,
 )
-from sds_data_manager.orchestration.types import MapWindow
+from sds_data_manager.orchestration.types import DependencyNode, MapWindow
 
 #### Test for BaseENAMapPartition class #####
 
@@ -46,3 +50,57 @@ def test_get_windows_since(cadence_str):
         # The start and end should always fall on the 25th of whatever month
         assert window.start.day == 25
         assert window.end.day == 25
+
+
+def test_get_materialized_partitions_ignores_missing_dynamic_partitions():
+    node = DependencyNode(source="lo", data_type="l1b", descriptor="goodtimes")
+
+    context = Mock(AssetExecutionContext)
+    context.instance.get_materialized_partitions.return_value = {
+        "stale_partition_key",
+        "fresh_partition_key",
+    }
+    context.instance.get_dynamic_partitions.return_value = [
+        "fresh_partition_key",
+        "unmaterialized_partition_key",
+    ]
+
+    materialized_partitions = node.get_materialized_partitions(context)
+
+    assert materialized_partitions == {"fresh_partition_key"}
+    context.instance.get_dynamic_partitions.assert_called_once_with(
+        "repoint_partitions"
+    )
+
+
+def test_get_materialized_partitions_works_for_asset_without_materializations():
+    node = DependencyNode(source="lo", data_type="l1b", descriptor="goodtimes")
+
+    context = Mock(AssetExecutionContext)
+    context.instance.get_materialized_partitions.return_value = set()
+    assert node.get_materialized_partitions(context) == set()
+    context.instance.get_dynamic_partitions.assert_not_called()
+
+
+def test_get_all_files_by_repoint_numbers_ignores_stale_partitions():
+    node = DependencyNode(source="lo", data_type="l1b", descriptor="goodtimes")
+
+    context = Mock(AssetExecutionContext)
+    context.instance.get_materialized_partitions.return_value = {
+        "repoint00100",
+        "repoint00101",
+    }
+    # repoint00100 was wiped, so only repoint00101 is still a dynamic partition
+    context.instance.get_dynamic_partitions.return_value = ["repoint00101"]
+    mat_event = Mock()
+    mat_event.asset_materialization.metadata = {"file_names": "fresh_file.cdf"}
+    context.instance.get_event_records.return_value = [mat_event]
+
+    metadata = node.get_all_files_by_repoint_numbers(context, [100, 101])
+
+    assert metadata == [{"file_names": "fresh_file.cdf"}]
+    context.instance.get_event_records.assert_called_once()
+    event_filter = context.instance.get_event_records.call_args.kwargs[
+        "event_records_filter"
+    ]
+    assert event_filter.asset_partitions == ["repoint00101"]
