@@ -1,13 +1,18 @@
 """Test for sub submission functionalities."""
 
+from unittest.mock import patch
+
+import pytest
 from dagster import (
     DagsterEvent,
     DagsterEventType,
     DagsterInstance,
     Definitions,
+    RetryRequested,
     build_asset_context,
 )
 
+from sds_data_manager.orchestration import imap_job
 from sds_data_manager.orchestration.imap_dagster import dependency_config
 from sds_data_manager.orchestration.imap_job import IMAPJobHandler
 
@@ -148,3 +153,23 @@ def test_check_for_running_dependencies_l1c_psets_to_map() -> None:
     # Check if any upstream jobs are running now. This should return false.
     ancestor_running = job_handler._check_for_running_dependencies(context)
     assert not ancestor_running
+
+
+def test_run_job_waits_for_running_dependencies() -> None:
+    """run_job retries with the upstream wait limits while a dependency runs."""
+    instance = DagsterInstance.ephemeral()
+    partition_key = "repoint123_2026-01-01T00:00:00_to_2026-01-02T00:00:00"
+    context = build_asset_context(instance=instance, partition_key=partition_key)
+    job_handler = IMAPJobHandler(dependency_config._config[("glows", "l1b", "de")])
+
+    with (
+        patch.object(job_handler, "_check_for_running_dependencies", return_value=True),
+        pytest.raises(RetryRequested) as retry,
+    ):
+        next(job_handler.run_job(context, 0, 0))
+
+    assert retry.value.max_retries == imap_job.UPSTREAM_WAIT_MAX_RETRIES
+    assert retry.value.seconds_to_wait == imap_job.UPSTREAM_WAIT_SECONDS
+    # The total wait must outlast MAG L1D, which takes about 3 hours.
+    total_wait = imap_job.UPSTREAM_WAIT_MAX_RETRIES * imap_job.UPSTREAM_WAIT_SECONDS
+    assert total_wait >= 4 * 60 * 60

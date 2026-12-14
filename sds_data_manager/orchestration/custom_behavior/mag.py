@@ -12,11 +12,11 @@ from sds_data_manager.orchestration.dagster_utilities import (
 )
 from sds_data_manager.orchestration.job_handler_registry import JobBuilderRegistry
 
-# run_job retries with RetryRequested(max_retries=10) when
-# _check_for_running_dependencies returns True. On the last allowed attempt
+# run_job retries with RetryRequested(max_retries=UPSTREAM_WAIT_MAX_RETRIES)
+# when _check_for_running_dependencies returns True. On the last allowed attempt
 # MagL1CJob stops waiting for the previous day's L1C, so the added wait can
 # delay a run but never fail one.
-FINAL_RETRY_NUMBER = 10
+FINAL_RETRY_NUMBER = imap_job.UPSTREAM_WAIT_MAX_RETRIES
 
 
 @JobBuilderRegistry.register("mag", "l1d", "norm-srf")
