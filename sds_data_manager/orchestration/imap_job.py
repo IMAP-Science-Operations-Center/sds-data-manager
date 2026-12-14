@@ -63,6 +63,12 @@ BATCH_JOB_RETRY_STRATEGY = {
         {"onReason": "*", "action": "EXIT"},
     ],
 }
+# How long run_job waits for in-flight upstream jobs before failing the run.
+# The total wait (about 5 hours) must outlast the slowest upstream job plus its
+# queue time: MAG L1D takes about 3 hours, and MAG L2 finishes first and
+# triggers the downstream jobs that also read MAG L1D.
+UPSTREAM_WAIT_SECONDS = 300
+UPSTREAM_WAIT_MAX_RETRIES = 60
 # Create an sqs client
 SQS_CLIENT = boto3.client("sqs", region_name="us-west-2")
 # Create a client to access Cloudwatch
@@ -201,11 +207,17 @@ class IMAPJobHandler:
         """
         # Before doing anything, check if any of the dependencies are currently
         # running or about to run.
-        # If so, let us try again in 5 minutes.
+        # If so, let us try again after UPSTREAM_WAIT_SECONDS.
         dependencies_running = self._check_for_running_dependencies(context)
         if dependencies_running:
-            context.log.info("Retrying job in 5 minutes.")
-            raise RetryRequested(max_retries=10, seconds_to_wait=300)
+            context.log.info(
+                f"Retrying job in {UPSTREAM_WAIT_SECONDS} seconds "
+                f"(up to {UPSTREAM_WAIT_MAX_RETRIES} retries)."
+            )
+            raise RetryRequested(
+                max_retries=UPSTREAM_WAIT_MAX_RETRIES,
+                seconds_to_wait=UPSTREAM_WAIT_SECONDS,
+            )
         # Figure out what time window this specific run is responsible for
         target_partition = context.partition_key
         target_start, target_end = dagster_utilities.parse_dates_from_partition_key(
