@@ -1058,6 +1058,15 @@ class IMAPJobHandler:
         # input start_date or is None. For example, if the input start_date is
         # '20240524' and the end_date is '20240527', the query could return an ancillary
         # file with the date range ('20240525', '20240528').
+
+        # Ancillary file end dates are inclusive, yet they are indexed into the table
+        # as midnight (00:00:00) of that day. To account for this, floor the target end
+        # date so any ancillary file that ends on the same day is included in the query.
+        # TODO: remove this floor once the ancillary file ingestion code is updated to
+        #  store the end date as exclusive.
+        floored_target_end = target_end.replace(
+            hour=0, minute=0, second=0, microsecond=0
+        )
         anc_processing_inputs = []
         for input in self.job_config.inputs:
             if input.data_type == "ancillary":
@@ -1065,7 +1074,7 @@ class IMAPJobHandler:
                 type_specific_conditions = []
                 type_specific_conditions.append(
                     and_(
-                        table.start_date < target_end,
+                        table.start_date < floored_target_end,
                         or_(table.end_date >= target_start, table.end_date.is_(None)),
                     )
                 )
