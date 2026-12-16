@@ -14,6 +14,9 @@ from dagster import (
     sensor,
 )
 
+from sds_data_manager.lambda_code.SDSCode.utils.reprocessing_utils import (
+    validate_reprocess_params,
+)
 from sds_data_manager.orchestration.dagster_utilities import get_affected_partitions
 from sds_data_manager.orchestration.dependency import (
     DependencyConfigReader,
@@ -82,9 +85,11 @@ def process_single_message(context: SensorEvaluationContext, message, sqs_queue_
 
     # Check inputs. If they are not valid, log a warning and delete the message to
     # avoid retrying.
-    if not validate_reprocess_params(
-        context, instrument, data_level, descriptor, start_date, end_date
-    ):
+    errors = validate_reprocess_params(
+        instrument, data_level, descriptor, start_date, end_date
+    )
+    if errors:
+        context.log.warning(f"Invalid reprocessing parameters: {errors}. Skipping.")
         delete_sqs_message(sqs_queue_url, message)
         return
 
@@ -140,33 +145,6 @@ def process_single_message(context: SensorEvaluationContext, message, sqs_queue_
 
     # After yielding run requests for all partitions, remove the sqs message
     delete_sqs_message(sqs_queue_url, message)
-
-
-def validate_reprocess_params(
-    context: SensorEvaluationContext,
-    instrument: str | None,
-    data_level: str | None,
-    descriptor: str | None,
-    start_date: str | None,
-    end_date: str | None,
-) -> bool:
-    """Validate reprocessing parameters. Logs a warning and returns False if invalid."""
-    if not instrument:
-        context.log.warning("Reprocessing message missing 'instrument'. Skipping.")
-        return False
-    if not start_date or not end_date:
-        context.log.warning(
-            f"Reprocessing message for {instrument} missing start and end date. "
-            f"Skipping."
-        )
-        return False
-    if bool(data_level) != bool(descriptor):
-        context.log.warning(
-            f"Reprocessing message for {instrument}. Both data_level and descriptor "
-            f" must be provided or both omitted. Skipping."
-        )
-        return False
-    return True
 
 
 def get_job_assets(
