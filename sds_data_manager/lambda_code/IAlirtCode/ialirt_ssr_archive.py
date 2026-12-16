@@ -19,6 +19,8 @@ logger.setLevel(logging.INFO)
 LOGICAL_SOURCE = "imap_ialirt_l1_recorded"
 # Folder in the I-ALiRT bucket for the recorded CDFs.
 ARCHIVE_PREFIX = "recorded_archive/"
+# Version of the CDFs this Lambda writes.
+DATA_VERSION = "001"
 # The daily trigger checks this many days, ending yesterday, and writes any
 # complete day that does not have a CDF yet.
 LOOKBACK_DAYS = 30
@@ -230,7 +232,7 @@ def lambda_handler(event, context):
 
     for day in get_days(event.get("detail", {}), datetime.now(timezone.utc)):
         date = day.strftime("%Y%m%d")
-        output_key = f"{ARCHIVE_PREFIX}{LOGICAL_SOURCE}_{date}_v001.cdf"
+        output_key = f"{ARCHIVE_PREFIX}{LOGICAL_SOURCE}_{date}_v{DATA_VERSION}.cdf"
         # Prevents duplicate cdfs.
         if cdf_exists(bucket, output_key):
             continue
@@ -240,7 +242,7 @@ def lambda_handler(event, context):
             continue
 
         dataset = create_xarray_from_records(all_items, LOGICAL_SOURCE)
-        dataset.attrs["Data_version"] = "001"
+        dataset.attrs["Data_version"] = DATA_VERSION
         dataset.attrs["Start_date"] = date
         cdf_path = write_cdf(
             dataset, istp=True, compression=None, auto_fix_depends=False
