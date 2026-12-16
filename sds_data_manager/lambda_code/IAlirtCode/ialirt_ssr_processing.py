@@ -23,6 +23,7 @@ import imap_data_access
 import numpy as np
 import spiceypy
 import xarray as xr
+from ialirt_constants import DAY_PARTS
 from ialirt_ssr_utils import (
     KERNELS,
     download_spice_files,
@@ -80,9 +81,6 @@ STATUS_CADENCE_NS = 60 * 10**9
 # chunks like realtime, each with 2 extra minutes of packets on both sides.
 MAG_CHUNK_NS = 7 * 60 * 10**9
 MAG_PAD_NS = 2 * 60 * 10**9
-# A MAG or SWAPI day takes too long for one Lambda, so it is processed in
-# this many equal parts, one Lambda run each.
-DAY_PARTS = {"mag": 2, "swapi": 4}
 SOFTWARE_VERSIONS = {
     "imap_processing": package_version("imap-processing"),
     "imap_data_access": package_version("imap-data-access"),
