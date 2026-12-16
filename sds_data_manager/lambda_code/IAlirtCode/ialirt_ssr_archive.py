@@ -32,6 +32,8 @@ INSTRUMENTS = [
     "codice_hi",
 ]
 
+DAY_PARTS = {"mag": 2, "swapi": 4}
+
 
 def query_instrument(
     data_table, instrument: str, start_iso: str, end_iso: str
@@ -76,8 +78,8 @@ def query_instrument(
     return items
 
 
-def missing_half(items: list[dict], day: datetime) -> bool:
-    """Check if either half of the day has no items.
+def missing_part(items: list[dict], day: datetime, parts: int) -> bool:
+    """Check if any part of the day has no items.
 
     Parameters
     ----------
@@ -85,15 +87,22 @@ def missing_half(items: list[dict], day: datetime) -> bool:
         One instrument's items for the day.
     day : datetime
         Day being checked.
+    parts : int
+        Number of equal parts the day is processed in.
 
     Returns
     -------
     bool
-        True if there are no items before noon or none from noon on.
+        True if any part of the day has no items.
     """
-    noon = (day + timedelta(hours=12)).isoformat()
     times = [item["time_utc"] for item in items]
-    return min(times) >= noon or max(times) < noon
+    length = timedelta(days=1) / parts
+    for i in range(parts):
+        start = (day + i * length).isoformat()
+        end = (day + (i + 1) * length).isoformat()
+        if not any(start <= time < end for time in times):
+            return True
+    return False
 
 
 def check_day(data_table, day: datetime) -> list[dict] | None:
@@ -125,8 +134,8 @@ def check_day(data_table, day: datetime) -> list[dict] | None:
         if not inst_items:
             missing.append(inst)
             continue
-        # MAG is processed in half days, so either half can be missing.
-        if inst == "mag" and missing_half(inst_items, day):
+        # Any part of a split day can be missing.
+        if inst in DAY_PARTS and missing_part(inst_items, day, DAY_PARTS[inst]):
             gaps.append(inst)
         all_items.extend(inst_items)
 
@@ -139,7 +148,7 @@ def check_day(data_table, day: datetime) -> list[dict] | None:
         )
         return None
     if gaps:
-        logger.error("NEEDS REVIEW %s: missing half day for %s", date, gaps)
+        logger.error("NEEDS REVIEW %s: missing part of day for %s", date, gaps)
         return None
     return all_items
 

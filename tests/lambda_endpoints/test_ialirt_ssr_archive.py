@@ -11,13 +11,15 @@ from sds_data_manager.lambda_code.IAlirtCode.ialirt_ssr_archive import (
     check_day,
     get_days,
     lambda_handler,
-    missing_half,
+    missing_part,
     query_instrument,
 )
 
 MODULE = "sds_data_manager.lambda_code.IAlirtCode.ialirt_ssr_archive"
 BUCKET = "test-data-bucket"
 DAY = datetime(2026, 10, 20)
+# One item in each quarter of the day, so every part of a split day is covered.
+HOURS = ["03:00:00", "09:00:00", "15:00:00", "21:00:00"]
 
 
 @pytest.fixture
@@ -32,7 +34,7 @@ def populate_ssr_table(setup_ssr_table):
             "instrument": instrument,
         }
         for instrument in INSTRUMENTS
-        for hour in ["06:00:00", "12:00:00", "18:00:00"]
+        for hour in HOURS
     ]
     for item in items:
         ssr_table.put_item(Item=item)
@@ -80,22 +82,24 @@ def test_query_instrument(populate_ssr_table, setup_ssr_table):
         ssr_table, "mag", "2026-10-20T00:00:00", "2026-10-20T23:59:59.999"
     )
 
-    assert [item["time_utc"] for item in items] == [
-        "2026-10-20T06:00:00",
-        "2026-10-20T12:00:00",
-        "2026-10-20T18:00:00",
+    assert [item["time_utc"] for item in items] == [f"2026-10-20T{h}" for h in HOURS]
+
+
+def test_missing_part():
+    """Test that a part of the day with no items is found."""
+    items = [
+        {"time_utc": (DAY + timedelta(hours=h)).isoformat()} for h in [3, 9, 15, 21]
     ]
 
-
-def test_missing_half():
-    """Test that a half day with no items is found."""
-    items = [{"time_utc": (DAY + timedelta(hours=h)).isoformat()} for h in [6, 12, 18]]
-
-    assert not missing_half(items, DAY)
+    assert not missing_part(items, DAY, 2)
+    assert not missing_part(items, DAY, 4)
     # Only the morning.
-    assert missing_half(items[:1], DAY)
+    assert missing_part(items[:2], DAY, 2)
     # Only the afternoon.
-    assert missing_half(items[1:], DAY)
+    assert missing_part(items[2:], DAY, 2)
+    # No items from 06:00 to 12:00.
+    assert not missing_part([items[0], *items[2:]], DAY, 2)
+    assert missing_part([items[0], *items[2:]], DAY, 4)
 
 
 def test_check_day(populate_ssr_table, setup_ssr_table):
@@ -108,7 +112,7 @@ def test_check_day(populate_ssr_table, setup_ssr_table):
 def test_check_day_missing(populate_ssr_table, setup_ssr_table, caplog):
     """Test that a day with a missing instrument is not returned."""
     ssr_table = setup_ssr_table["ssr_table"]
-    for hour in ["06:00:00", "12:00:00", "18:00:00"]:
+    for hour in HOURS:
         ssr_table.delete_item(
             Key={
                 "instrument_version": "codice_hi#v001",
@@ -121,16 +125,22 @@ def test_check_day_missing(populate_ssr_table, setup_ssr_table, caplog):
 
 
 def test_check_day_gap(populate_ssr_table, setup_ssr_table, caplog):
-    """Test that a day with a gap is not returned."""
+    """Test that a day with a missing part is not returned."""
     ssr_table = setup_ssr_table["ssr_table"]
     # Only the first MAG half finished.
-    for hour in ["12:00:00", "18:00:00"]:
+    for hour in HOURS[2:]:
         ssr_table.delete_item(
             Key={"instrument_version": "mag#v001", "time_utc": f"2026-10-20T{hour}"}
         )
+    # The second SWAPI quarter is missing.
+    ssr_table.delete_item(
+        Key={"instrument_version": "swapi#v001", "time_utc": "2026-10-20T09:00:00"}
+    )
 
     assert check_day(ssr_table, DAY) is None
-    assert "NEEDS REVIEW 20261020: missing half day for ['mag']" in caplog.text
+    assert (
+        "NEEDS REVIEW 20261020: missing part of day for ['mag', 'swapi']" in caplog.text
+    )
 
 
 def test_cdf_exists(s3_client):
