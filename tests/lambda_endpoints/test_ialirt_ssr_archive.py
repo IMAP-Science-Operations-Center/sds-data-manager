@@ -144,8 +144,12 @@ def test_cdf_exists(s3_client):
 
 
 def test_get_days_daily():
-    """Test that the daily trigger returns the day LOOKBACK_DAYS ago."""
-    assert get_days({}, datetime(2026, 12, 3, 12)) == [datetime(2026, 11, 3)]
+    """Test that the daily trigger returns the LOOKBACK_DAYS ending yesterday."""
+    days = get_days({}, datetime(2026, 12, 3, 12))
+
+    assert len(days) == 30
+    assert days[0] == datetime(2026, 11, 3)
+    assert days[-1] == datetime(2026, 12, 2)
 
 
 def test_get_days_manual():

@@ -19,8 +19,8 @@ logger.setLevel(logging.INFO)
 LOGICAL_SOURCE = "imap_ialirt_l1_recorded"
 # Folder in the I-ALiRT bucket for the recorded CDFs.
 ARCHIVE_PREFIX = "recorded_archive/"
-# The daily trigger writes the day this many days ago, once L0 has had time
-# to arrive and be processed.
+# The daily trigger checks this many days, ending yesterday, and writes any
+# complete day that does not have a CDF yet.
 LOOKBACK_DAYS = 30
 INSTRUMENTS = [
     "mag",
@@ -191,9 +191,8 @@ def get_days(detail: dict, now: datetime) -> list[datetime]:
         if end < start:
             raise ValueError(f"end_date {end} is before start_date {start}")
     else:
-        start = end = datetime(now.year, now.month, now.day) - timedelta(
-            days=LOOKBACK_DAYS
-        )
+        end = datetime(now.year, now.month, now.day) - timedelta(days=1)
+        start = end - timedelta(days=LOOKBACK_DAYS - 1)
     return [start + timedelta(days=i) for i in range((end - start).days + 1)]
 
 
