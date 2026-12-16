@@ -7,42 +7,13 @@ from pathlib import Path
 
 import boto3
 import yaml
-from imap_data_access import VALID_DATALEVELS, VALID_INSTRUMENTS
+
+from ..utils.reprocessing_utils import validate_reprocess_params
 
 sqs_client = boto3.client("sqs", region_name=os.environ.get("AWS_REGION", "us-west-2"))
 # Logger setup
 logger = logging.getLogger(__name__)
 logger.setLevel(logging.INFO)
-
-# Filter out instruments that are not valid for reprocessing.
-invalid_reprocessing_instruments = ["ialirt", "l1const"]
-VALID_REPROCESSING_INSTRUMENTS = [
-    inst for inst in VALID_INSTRUMENTS if inst not in invalid_reprocessing_instruments
-]
-
-
-def validate_reprocess_params(
-    instrument: str | None,
-    data_level: str | None,
-    descriptor: str | None,
-    start_date: str | None,
-    end_date: str | None,
-) -> str | None:
-    """Validate reprocessing parameters."""
-    message = None
-    if not instrument:
-        message = "Missing 'instrument' parameter."
-    elif instrument not in VALID_REPROCESSING_INSTRUMENTS:
-        message = f"'{instrument}' is not a valid instrument."
-    if not start_date:
-        message = "Missing 'start_date' parameter."
-    if not end_date:
-        message = "Missing 'end_date' parameter."
-    if bool(data_level) != bool(descriptor):
-        message = "Both data_level and descriptor must be provided or both omitted."
-    if data_level and data_level not in VALID_DATALEVELS:
-        message = f"'{data_level}' is not a valid data level."
-    return message
 
 
 def strip_key(key: str):

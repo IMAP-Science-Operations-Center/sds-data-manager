@@ -183,6 +183,25 @@ def test_lambda_handler_unknown_descriptor_is_rejected(mock_sqs_client):
     mock_sqs_client.send_message.assert_not_called()
 
 
+def test_lambda_handler_multiple_errors(mock_sqs_client):
+    """All validation errors are reported together, one per line."""
+    params = {
+        "instrument": "idex",
+        "data_level": "l1a",
+        "descriptor": "all",
+    }
+
+    response = reprocessing_proxy.lambda_handler(
+        {"queryStringParameters": params}, None
+    )
+
+    assert response["statusCode"] == 400
+    assert json.loads(response["body"])["message"] == (
+        "Missing 'start_date' parameter.\nMissing 'end_date' parameter."
+    )
+    mock_sqs_client.send_message.assert_not_called()
+
+
 def test_node_exists(opt_dir):
     """Test that the node_exists function works correctly."""
     yaml_dir = opt_dir

@@ -14,6 +14,9 @@ from dagster import (
     sensor,
 )
 
+from sds_data_manager.lambda_code.SDSCode.utils.reprocessing_utils import (
+    validate_reprocess_params,
+)
 from sds_data_manager.orchestration.dagster_utilities import get_affected_partitions
 from sds_data_manager.orchestration.dependency import (
     DependencyConfigReader,
@@ -79,6 +82,16 @@ def process_single_message(context: SensorEvaluationContext, message, sqs_queue_
         f"Reprocessing event received: reprocess_id={message['MessageId']}, "
         f"{instrument=}, {data_level=}, {descriptor=}, {start_date=}, {end_date=}"
     )
+
+    # Check inputs. If they are not valid, log a warning and delete the message to
+    # avoid retrying.
+    errors = validate_reprocess_params(
+        instrument, data_level, descriptor, start_date, end_date
+    )
+    if errors:
+        context.log.warning(f"Invalid reprocessing parameters: {errors}. Skipping.")
+        delete_sqs_message(sqs_queue_url, message)
+        return
 
     # Get the assets for this reprocessing
     result = get_job_assets(context, reader, instrument, data_level, descriptor)
