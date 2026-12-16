@@ -40,13 +40,13 @@ class IalirtArchiveConstruct(Construct):
         function_name : str
             Name of the Lambda function.
         dockerfile : str
-            Dockerfile path, relative to docker_path.
+            Path to the Dockerfile, relative to docker_path.
         prefix : str
             S3 prefix the Lambda can read and write, e.g. "archive/".
         schedule : events.Schedule
             When to run the Lambda daily.
         docker_path : str
-            Path to the Dockerfile.
+            Base directory for the Dockerfile.
         kwargs : dict
             Keyword arguments.
 
