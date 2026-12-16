@@ -6,6 +6,7 @@ import os
 
 import imap_data_access
 from dagster import (
+    AssetObservation,
     RunRequest,
     SensorEvaluationContext,
     sensor,
@@ -16,6 +17,9 @@ from sds_data_manager.lambda_code.SDSCode.database import database as db
 from sds_data_manager.lambda_code.SDSCode.database import models
 from sds_data_manager.orchestration import (
     imap_job,
+)
+from sds_data_manager.orchestration.custom_partitions import (
+    calculate_pointing_attitude_partitions,
 )
 from sds_data_manager.orchestration.dagster_utilities import (
     get_materialization_result,
@@ -295,3 +299,36 @@ class SpacecraftPointingAttitudeJob(imap_job.IMAPJobHandler):
             )
 
         return _sensor
+
+    def run_job(self, context, batch_job_timeout, time_to_wait_after_batch_query):
+        """Skip runs whose partition no longer matches the current ah coverage.
+
+        A new attitude_history kernel triggers two different sensors: this
+        job's kickoff sensor, and add_pointing_attitude_partitions, which replaces
+        outdated partitions. If the kickoff sensor ticks first, phase 2 (see
+        build_sensor) requests a run for a partition that is about to be deleted.
+
+        Skipping that run is safe because the kickoff sensor will request a new
+        run when the updated partition is created.
+        """
+        desired_partitions = calculate_pointing_attitude_partitions(context)
+        if context.partition_key not in desired_partitions:
+            context.log.info("Skipping job:")
+            for output in self.job_config.outputs:
+                yield AssetObservation(
+                    asset_key=output.to_dagster_asset(),
+                    partition=context.partition_key,
+                    metadata={
+                        "status": f"Skipped - Job is using an outdated partition key "
+                        f"{context.partition_key}. Please see "
+                        f"add_pointing_attitude_partitions sensor. The next tick is "
+                        f"expected to remove this partition key and add a new one "
+                        f"with the updated attitude_history coverage. A new job will "
+                        f"be triggered with THe updated key.",
+                    },
+                )
+            return
+
+        yield from super().run_job(
+            context, batch_job_timeout, time_to_wait_after_batch_query
+        )
