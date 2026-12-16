@@ -93,6 +93,8 @@ def setup_data_table():
     os.environ["AWS_DEFAULT_REGION"] = "us-west-2"
     os.environ["INGEST_TABLE"] = "imap-ingest-table"
     os.environ["DATA_TABLE"] = "imap-data-table"
+    # The archive lambda reads TABLE.
+    os.environ["TABLE"] = "imap-data-table"
 
     with mock_dynamodb():
         # Initialize DynamoDB resource
@@ -123,6 +125,8 @@ def setup_ssr_table():
     """Initialize DynamoDB resource and create SSR table."""
     os.environ["AWS_DEFAULT_REGION"] = "us-west-2"
     os.environ["SSR_TABLE"] = "ialirt-ssr-table"
+    # The archive lambda reads TABLE.
+    os.environ["TABLE"] = "ialirt-ssr-table"
 
     with mock_dynamodb():
         # Initialize DynamoDB resource
