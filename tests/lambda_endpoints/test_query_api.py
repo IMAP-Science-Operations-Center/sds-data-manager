@@ -79,6 +79,60 @@ def test_query_result_body(session):
     assert json.loads(returned_query["body"])
 
 
+@pytest.mark.parametrize(
+    ("table", "model"),
+    [
+        ("science", models.ScienceFiles),
+        ("quicklook", models.QuicklookFiles),
+        ("ancillary", models.AncillaryFiles),
+    ],
+)
+@pytest.mark.parametrize(
+    ("start", "end", "expected_start", "expected_end"),
+    [
+        (
+            datetime.datetime(2025, 11, 7, 12, 30),
+            datetime.datetime(2025, 11, 8, 1),
+            "20251107",
+            "20251108",
+        ),
+        (datetime.datetime(2025, 11, 7, 12, 30), None, "20251107", None),
+        (None, datetime.datetime(2025, 11, 8, 1), None, "20251108"),
+        (None, None, None, None),
+    ],
+)
+def test_query_nominal_coverage_dates(
+    session, table, model, start, end, expected_start, expected_end
+):
+    """Coverage dates are JSON-serializable in each file table."""
+    metadata = {
+        "file_path": "test/file",
+        "instrument": "hit",
+        "descriptor": "raw",
+        "start_date": datetime.datetime(2025, 11, 7),
+        "extension": "pkts",
+        "ingestion_date": datetime.datetime(2025, 11, 7),
+        "released": True,
+        "nominal_coverage_start": start,
+        "nominal_coverage_end": end,
+    }
+    if table == "ancillary":
+        metadata["version"] = "v001"
+    else:
+        metadata["data_level"] = "l0"
+    session.add(model(**metadata))
+    session.commit()
+
+    response = query_api.lambda_handler(
+        event={"queryStringParameters": {"table": table}}, context={}
+    )
+
+    assert response["statusCode"] == 200
+    result = json.loads(response["body"])[0]
+    assert result["nominal_coverage_start"] == expected_start
+    assert result["nominal_coverage_end"] == expected_end
+
+
 def test_query_result_header(session):
     """Tests that the query result header is json."""
     _populate_test_data(session)

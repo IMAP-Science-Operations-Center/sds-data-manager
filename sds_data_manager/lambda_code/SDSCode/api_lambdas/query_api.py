@@ -180,8 +180,9 @@ def _format_search_results(search_results):
                 f"v{result['major_version']:03d}.{result['minor_version']:04d}"
             )
         result["start_date"] = result["start_date"].strftime("%Y%m%d")
-        if result.get("end_date"):
-            result["end_date"] = result["end_date"].strftime("%Y%m%d")
+        for field in ("end_date", "nominal_coverage_start", "nominal_coverage_end"):
+            if result.get(field):
+                result[field] = result[field].strftime("%Y%m%d")
         ingestion = result["ingestion_date"]
         if ingestion.tzinfo is not None:
             # Convert to UTC and drop the timezone.
