@@ -10,6 +10,7 @@ import boto3
 import imap_data_access
 from boto3.dynamodb.conditions import Key
 from botocore.exceptions import ClientError
+from ialirt_constants import DAY_PARTS
 from imap_processing.cdf.utils import write_cdf
 from imap_processing.ialirt.utils.create_xarray import create_xarray_from_records
 
@@ -33,8 +34,6 @@ INSTRUMENTS = [
     "codice_lo",
     "codice_hi",
 ]
-
-DAY_PARTS = {"mag": 2, "swapi": 4}
 
 
 def query_instrument(

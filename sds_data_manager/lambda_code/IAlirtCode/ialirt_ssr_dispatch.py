@@ -11,8 +11,8 @@ import boto3
 import imap_data_access
 import spiceypy
 from boto3.dynamodb.conditions import Key
+from ialirt_constants import DAY_PARTS
 from ialirt_ssr_processing import (
-    DAY_PARTS,
     DOWNLOAD_DIR,
     TIME_KERNELS,
     IalirtDataGapError,

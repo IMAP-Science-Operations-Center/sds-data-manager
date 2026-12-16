@@ -1,9 +1,16 @@
 """Test the I-ALiRT SSR archive lambda function."""
 
+# ruff: noqa: E402
+import sys
 from datetime import datetime, timedelta
 from unittest.mock import patch
 
 import pytest
+
+from sds_data_manager.lambda_code.IAlirtCode import ialirt_constants
+
+# The Lambda imports ialirt_constants by its plain name.
+sys.modules["ialirt_constants"] = ialirt_constants
 
 from sds_data_manager.lambda_code.IAlirtCode.ialirt_ssr_archive import (
     INSTRUMENTS,

@@ -6,9 +6,10 @@ from unittest.mock import patch
 
 import pytest
 
-from sds_data_manager.lambda_code.IAlirtCode import ialirt_ssr_utils
+from sds_data_manager.lambda_code.IAlirtCode import ialirt_constants, ialirt_ssr_utils
 
 # The Lambda imports the SSR modules by their plain names.
+sys.modules["ialirt_constants"] = ialirt_constants
 sys.modules["ialirt_ssr_utils"] = ialirt_ssr_utils
 from sds_data_manager.lambda_code.IAlirtCode import ialirt_ssr_processing
 

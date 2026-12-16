@@ -13,10 +13,11 @@ import pytest
 import xarray as xr
 from imap_data_access.processing_input import ProcessingInputCollection, SPICEInput
 
-from sds_data_manager.lambda_code.IAlirtCode import ialirt_ssr_utils
+from sds_data_manager.lambda_code.IAlirtCode import ialirt_constants, ialirt_ssr_utils
 from sds_data_manager.lambda_code.IAlirtCode.ialirt_ssr_utils import KERNELS
 
-# The Lambda imports ialirt_ssr_utils by its plain name.
+# The Lambda imports these modules by their plain names.
+sys.modules["ialirt_constants"] = ialirt_constants
 sys.modules["ialirt_ssr_utils"] = ialirt_ssr_utils
 
 from sds_data_manager.lambda_code.IAlirtCode.ialirt_ssr_processing import (
