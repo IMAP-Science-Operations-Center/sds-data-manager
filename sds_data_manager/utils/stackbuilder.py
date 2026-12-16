@@ -478,8 +478,8 @@ def build_sds(
     ialirt_archive_construct.IalirtArchiveConstruct(
         scope=ialirt_ssr_stack,
         construct_id="IalirtSsrArchive",
-        table=ialirt_ssr.ssr_table,
         ialirt_bucket=ialirt_bucket.ialirt_bucket,
+        table=ialirt_ssr.ssr_table,
         function_name="ialirt-ssr-archive",
         dockerfile="IAlirtCode/Dockerfile.ssr_archive",
         prefix="recorded_archive/",
