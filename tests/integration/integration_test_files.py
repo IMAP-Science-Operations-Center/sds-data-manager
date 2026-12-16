@@ -31,8 +31,7 @@ PROD_SOURCE_FILE_PATHS = [
     # Attitude History
     "imap/spice/ck/imap_2025_357_2026_082_010.ah.bc",
     # Pointing Attitude, made from the attitude history above. The spacecraft
-    # L1A pointing-attitude job makes these; copying prod's lets the GLOWS L1B
-    # and L2 hist jobs run without it.
+    # L1A pointing-attitude job makes these, but we'll just copy from prod for now.
     "imap/spice/ck/imap_dps_2025_357_2026_082_010.ah.bc",
     ### SPIN FILES
     "imap/spice/spin/imap_2025_365_2026_001_10.spin",
