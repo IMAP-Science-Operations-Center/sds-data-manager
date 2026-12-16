@@ -1,6 +1,7 @@
 """Module containing constructs for instrumenting Lambda functions."""
 
 import datetime
+from pathlib import Path
 
 from aws_cdk import Duration
 from aws_cdk import aws_ec2 as ec2
@@ -33,16 +34,10 @@ class ReprocessingTools(Construct):
             Parent construct.
         construct_id : str
             A unique string identifier for this construct.
-        env : Environment
-            Account and region.
-        api : obj
-            The APIGateway stack
-        data_bucket: s3.Bucket
-            S3 bucket.
+        api : ApiGateway
+            An instance of the ApiGateway construct.
         code : lambda_.Code
-            Lambda code bundle.
-        rds_construct: SdpDatabase
-            Database stack.
+            The code to run in the lambda function.
         rds_security_group : ec2.SecurityGroup
             RDS security group.
         vpc : ec2.Vpc
@@ -100,6 +95,16 @@ class ReprocessingTools(Construct):
         # expression language is too limited to forward query string parameters as an
         # SQS message body. This lambda acts as a proxy that converts the
         # query string parameters to a JSON message and sends it to the queue.
+        # The dependency YAMLs are packaged as their own layer so the proxy can
+        # validate requests against them. Layer contents are extracted to /opt.
+        dependency_yamls_layer = lambda_.LayerVersion(
+            self,
+            "DependencyYamlsLayer",
+            code=lambda_.Code.from_asset(
+                str(Path(__file__).parent.parent / "orchestration" / "dependencies")
+            ),
+            description="Dagster dependency YAML configuration files",
+        )
         self.reprocessing_proxy_lambda = lambda_.Function(
             self,
             "ReprocessingProxyLambda",
@@ -109,6 +114,7 @@ class ReprocessingTools(Construct):
             runtime=lambda_.Runtime.PYTHON_3_12,
             environment={
                 "QUEUE_URL": self.reprocessing_queue.queue_url,
+                "DEPENDENCY_DIR": "/opt",
             },
             memory_size=128,
             timeout=Duration.seconds(30),
@@ -116,7 +122,7 @@ class ReprocessingTools(Construct):
             vpc_subnets=subnet,
             security_groups=[rds_security_group],
             allow_public_subnet=True,
-            layers=layers,
+            layers=[*layers, dependency_yamls_layer],
         )
 
         # Permission for the lambda to send messages to the reprocessing queue
