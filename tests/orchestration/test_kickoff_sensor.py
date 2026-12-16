@@ -1,6 +1,7 @@
 """Regression tests for kickoff sensor partition matching."""
 
 import json
+from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 from dagster import (
@@ -38,6 +39,25 @@ def test_adjacent_repoint_partitions_do_not_overlap():
         )
 
     assert target_partitions == []
+
+
+def test_event_date_range_widens_overlap_window():
+    """A date_range widens one event's window by its leading number of days."""
+    dependency = SimpleNamespace(dependency_query_time_range=["1nd"])
+    with instance_for_test() as instance:
+        instance.add_dynamic_partitions("repoint_partitions", [REPOINT_416])
+        up_start, up_end = parse_dates_from_partition_key(REPOINT_417)
+
+        target_partitions = _lo_l1a_job()._target_partitions_for_event(
+            SimpleNamespace(instance=instance),
+            dependency,
+            REPOINT_417,
+            up_start,
+            up_end,
+            set(),
+        )
+
+    assert target_partitions == [REPOINT_416]
 
 
 def test_kickoff_sensor_retries_until_matching_repoint_is_registered():
