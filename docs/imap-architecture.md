@@ -91,6 +91,8 @@ holds for every time after 2016 and would need updating if a new leap second wer
 2. **EventBridge & Indexer**: When new files arrive in S3, EventBridge triggers the Indexer Lambda.
 3. **Database Insertion**: The Indexer extracts metadata from the file and inserts it into the appropriate database table depending on the data type.
 
+**Network:** the indexer, the IDEX L0 indexer and the SPICE indexer run in `PRIVATE_WITH_EGRESS` subnets rather than the database's public subnets, and get `IMAP_DATA_ACCESS_URL` set to their own environment's SDC API (`https://api.<domain_name>`). They need internet access to look up pointing times through that API when working out a file's time coverage. imap-data-access's requests have no timeout yet, so an indexer without internet access would hang on such a lookup until the Lambda timed out.
+
 **Relevant Files/Directories:**
 - **Packet Downloader Lambda**: `sds_data_manager/lambda_code/SDSCode/pipeline_lambdas/packet_downloader.py`
 - **Indexer Lambda**: `sds_data_manager/lambda_code/SDSCode/pipeline_lambdas/indexer.py`
