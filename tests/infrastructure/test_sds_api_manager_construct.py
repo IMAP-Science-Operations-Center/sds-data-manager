@@ -43,6 +43,19 @@ def template(stack, env):
 
 def test_indexer_role(template):
     """Ensure that the template has appropriate IAM roles."""
-    template.resource_count_is("AWS::IAM::Role", 13)
+    template.resource_count_is("AWS::IAM::Role", 14)
     # Ensure that the template has appropriate lambda count
-    template.resource_count_is("AWS::Lambda::Function", 12)
+    template.resource_count_is("AWS::Lambda::Function", 13)
+
+
+def test_pointing_table_routes(template):
+    """Ensure the pointing table API is routed under every auth prefix."""
+    for route_key, authorization_type in [
+        ("GET /pointing-table", "NONE"),
+        ("GET /authorized/pointing-table", "JWT"),
+        ("GET /api-key/pointing-table", "CUSTOM"),
+    ]:
+        template.has_resource_properties(
+            "AWS::ApiGatewayV2::Route",
+            {"RouteKey": route_key, "AuthorizationType": authorization_type},
+        )
