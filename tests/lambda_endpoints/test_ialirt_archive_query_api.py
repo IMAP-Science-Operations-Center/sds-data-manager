@@ -13,6 +13,8 @@ ARCHIVE_FILES = [
     "archive/imap_ialirt_l1_realtime_20240522_v001.cdf",
     "archive/imap_ialirt_l1_realtime_20240601_v001.cdf",
     "archive/imap_ialirt_l1_realtime_20240521_v002.cdf",
+    "recorded_archive/imap_ialirt_l1_recorded_20240521_v001.cdf",
+    "recorded_archive/imap_ialirt_l1_recorded_20240601_v001.cdf",
 ]
 
 
@@ -174,3 +176,44 @@ def test_archive_query_since_with_year_returns_400(monkeypatch):
 
     assert response["statusCode"] == 400
     assert "since" in response["body"].lower()
+
+
+def test_archive_query_recorded(populated_bucket, monkeypatch):
+    """source=recorded lists only the recorded files."""
+    monkeypatch.setenv("S3_BUCKET", BUCKET)
+    monkeypatch.setenv("REGION", "us-east-1")
+
+    event = {"queryStringParameters": {"source": "recorded", "year": "2024"}}
+    response = ialirt_archive_query_api.lambda_handler(event=event, context=None)
+    files = json.loads(response["body"])["files"]
+
+    assert response["statusCode"] == 200
+    assert files == [
+        "imap_ialirt_l1_recorded_20240521_v001.cdf",
+        "imap_ialirt_l1_recorded_20240601_v001.cdf",
+    ]
+
+
+def test_archive_query_recorded_since(populated_bucket, monkeypatch):
+    """Since works with source=recorded."""
+    monkeypatch.setenv("S3_BUCKET", BUCKET)
+    monkeypatch.setenv("REGION", "us-east-1")
+
+    event = {"queryStringParameters": {"source": "recorded", "since": "20240522"}}
+    response = ialirt_archive_query_api.lambda_handler(event=event, context=None)
+    files = json.loads(response["body"])["files"]
+
+    assert response["statusCode"] == 200
+    assert files == ["imap_ialirt_l1_recorded_20240601_v001.cdf"]
+
+
+def test_archive_query_invalid_source(monkeypatch):
+    """An unknown source returns a 400 error."""
+    monkeypatch.setenv("S3_BUCKET", BUCKET)
+    monkeypatch.setenv("REGION", "us-east-1")
+
+    event = {"queryStringParameters": {"source": "ssr"}}
+    response = ialirt_archive_query_api.lambda_handler(event=event, context=None)
+
+    assert response["statusCode"] == 400
+    assert "source" in response["body"].lower()
