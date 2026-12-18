@@ -59,6 +59,10 @@ def expected_response():
                 "cr": None,
                 "crid": None,
                 "released": True,
+                "nominal_coverage_start": None,
+                "nominal_coverage_end": None,
+                "dependency_file": None,
+                "dependency_hash": None,
             }
         ]
     )
@@ -73,6 +77,104 @@ def test_query_result_body(session):
     returned_query = query_api.lambda_handler(event=event, context={})
 
     assert json.loads(returned_query["body"])
+
+
+@pytest.mark.parametrize(
+    ("table", "model"),
+    [
+        ("science", models.ScienceFiles),
+        ("quicklook", models.QuicklookFiles),
+        ("ancillary", models.AncillaryFiles),
+    ],
+)
+@pytest.mark.parametrize(
+    ("start", "end", "expected_start", "expected_end"),
+    [
+        (
+            datetime.datetime(2025, 11, 7, 12, 30),
+            datetime.datetime(2025, 11, 7, 13, 30),
+            "2025-11-07T12:30:00+00:00",
+            "2025-11-07T13:30:00+00:00",
+        ),
+        (
+            datetime.datetime(2025, 11, 7, 12, 30),
+            None,
+            "2025-11-07T12:30:00+00:00",
+            None,
+        ),
+        (
+            None,
+            datetime.datetime(2025, 11, 8, 1),
+            None,
+            "2025-11-08T01:00:00+00:00",
+        ),
+        (None, None, None, None),
+    ],
+)
+def test_query_nominal_coverage_dates(
+    session, table, model, start, end, expected_start, expected_end
+):
+    """Coverage dates are JSON-serializable in each file table."""
+    metadata = {
+        "file_path": "test/file",
+        "instrument": "hit",
+        "descriptor": "raw",
+        "start_date": datetime.datetime(2025, 11, 7),
+        "extension": "pkts",
+        "ingestion_date": datetime.datetime(2025, 11, 7),
+        "released": True,
+        "nominal_coverage_start": start,
+        "nominal_coverage_end": end,
+    }
+    if table == "ancillary":
+        metadata["version"] = "v001"
+        metadata["end_date"] = datetime.datetime(2025, 11, 8, 1)
+    else:
+        metadata["data_level"] = "l0"
+    session.add(model(**metadata))
+    session.commit()
+
+    response = query_api.lambda_handler(
+        event={"queryStringParameters": {"table": table}}, context={}
+    )
+
+    assert response["statusCode"] == 200
+    result = json.loads(response["body"])[0]
+    assert result["nominal_coverage_start"] == expected_start
+    assert result["nominal_coverage_end"] == expected_end
+    if table == "ancillary":
+        assert result["end_date"] == "20251108"
+
+
+def test_format_nominal_coverage_timezone():
+    """Coverage timestamps are normalized to UTC without losing precision."""
+    result = {
+        "start_date": datetime.datetime(2025, 11, 7),
+        "ingestion_date": datetime.datetime(2025, 11, 7),
+        "nominal_coverage_start": datetime.datetime(
+            2025,
+            11,
+            7,
+            14,
+            30,
+            0,
+            123456,
+            tzinfo=datetime.timezone(datetime.timedelta(hours=2)),
+        ),
+        "nominal_coverage_end": datetime.datetime(
+            2025,
+            11,
+            7,
+            8,
+            30,
+            tzinfo=datetime.timezone(datetime.timedelta(hours=-5)),
+        ),
+    }
+
+    query_api._format_search_results([result])
+
+    assert result["nominal_coverage_start"] == "2025-11-07T12:30:00.123456+00:00"
+    assert result["nominal_coverage_end"] == "2025-11-07T13:30:00+00:00"
 
 
 def test_query_result_header(session):
@@ -363,6 +465,10 @@ def expected_response_ancillary_table():
                 "extension": "csv",
                 "ingestion_date": "20210101 10:13:12",
                 "released": True,
+                "nominal_coverage_start": None,
+                "nominal_coverage_end": None,
+                "dependency_file": None,
+                "dependency_hash": None,
             }
         ]
     )
