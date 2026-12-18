@@ -531,7 +531,7 @@ def test_spacecraft_l1a_sensor_migrates_legacy_list_cursor(
     ("expected_partitions", "message"),
     [
         (
-            ["pointingattitude_2026-04-21T10:03:10_to_2026-09-1T10:00:06"],
+            ["pointingattitude_2026-04-21T10:03:10_to_2026-09-10T10:00:06"],
             "Job is using an outdated partition key",
         ),
         ([], "No attitude history coverage found"),
