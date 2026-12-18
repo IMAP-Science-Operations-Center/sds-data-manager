@@ -840,7 +840,7 @@ class IMAPJobHandler:
                     and this dependency does not trigger new processing."""
                 )
 
-    def trigger_from_new_non_science_inputs(
+    def trigger_from_new_non_science_inputs(  # noqa: PLR0912
         self,
         context,
         dependency,
@@ -911,6 +911,17 @@ class IMAPJobHandler:
                 for file in new_files:
                     min_dt = getattr(file, datetime_start_column)
                     max_dt = getattr(file, datetime_end_column)
+                    # An ancillary file can have a null end date indicating it is
+                    # valid through the current time.
+                    if table == models.AncillaryFiles:
+                        if not max_dt:
+                            max_dt = datetime.datetime.now(datetime.timezone.utc)
+                        else:
+                            # Ancillary end dates are inclusive: a file ending 20260101
+                            # is valid through all of 2026-01-01, but is stored as
+                            # 2026-01-01T00:00:00. get_affected_partitions expects an
+                            # exclusive end, so add one day.
+                            max_dt += datetime.timedelta(days=1)
                     if not min_dt or not max_dt:
                         continue
                     partitions = dagster_utilities.get_affected_partitions(
@@ -1047,6 +1058,15 @@ class IMAPJobHandler:
         # input start_date or is None. For example, if the input start_date is
         # '20240524' and the end_date is '20240527', the query could return an ancillary
         # file with the date range ('20240525', '20240528').
+
+        # Ancillary file end dates are inclusive, yet they are indexed into the table
+        # as midnight (00:00:00) of that day. To account for this, floor the target end
+        # date so any ancillary file that ends on the same day is included in the query.
+        # TODO: remove this floor once the ancillary file ingestion code is updated to
+        #  store the end date as exclusive.
+        floored_target_end = target_end.replace(
+            hour=0, minute=0, second=0, microsecond=0
+        )
         anc_processing_inputs = []
         for input in self.job_config.inputs:
             if input.data_type == "ancillary":
@@ -1054,7 +1074,7 @@ class IMAPJobHandler:
                 type_specific_conditions = []
                 type_specific_conditions.append(
                     and_(
-                        table.start_date < target_end,
+                        table.start_date < floored_target_end,
                         or_(table.end_date >= target_start, table.end_date.is_(None)),
                     )
                 )
