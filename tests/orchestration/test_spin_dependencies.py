@@ -9,8 +9,12 @@ from dagster import build_sensor_context
 
 from sds_data_manager.lambda_code.SDSCode.database import models
 from sds_data_manager.orchestration.custom_behavior.mag import MagL1DJob
+from sds_data_manager.orchestration.custom_behavior.map_jobs import MapJob
 from sds_data_manager.orchestration.imap_dagster import defs, job_handlers
-from sds_data_manager.orchestration.imap_job import MissingDependenciesError
+from sds_data_manager.orchestration.imap_job import (
+    IMAPJobHandler,
+    MissingDependenciesError,
+)
 from tests.orchestration.conftest import insert_spin_file
 
 UTC = datetime.timezone.utc
@@ -209,6 +213,63 @@ def test_lower_version_covering_the_rest_of_a_repoint_is_used(mock_db_session, j
         "imap_2026_274_2026_276_10.spin.csv",
         "imap_2026_276_2026_277_01.spin.csv",
     ]
+
+
+NOW = datetime.datetime.now(UTC)
+MAP_WINDOW_START = NOW - datetime.timedelta(days=30)
+MAP_WINDOW_END = NOW + datetime.timedelta(days=10)
+
+
+@pytest.fixture
+def map_job():
+    """Return a Lo L2 map handler, a map job with a required spin input."""
+    handler = next(
+        j
+        for j in job_handlers
+        if isinstance(j, MapJob)
+        and j.job_config.source == "lo"
+        and j.job_config.spin_input
+    )
+    assert handler.job_config.spin_input.required
+    return handler
+
+
+def test_open_map_window_runs_on_spin_delivered_so_far(mock_db_session, map_job):
+    """Spin ending before now is enough for an open map window."""
+    insert_spin_file(
+        mock_db_session,
+        "imap_2026_001_2026_002_01.spin.csv",
+        MAP_WINDOW_START - datetime.timedelta(days=1),
+        NOW - datetime.timedelta(days=5),
+        ingestion_date=NOW - datetime.timedelta(days=4),
+    )
+
+    assert _spin_inputs(map_job, MAP_WINDOW_START, MAP_WINDOW_END) == [
+        "imap_2026_001_2026_002_01.spin.csv"
+    ]
+    # Without the MapJob override, the undelivered tail skips the job
+    with pytest.raises(MissingDependenciesError):
+        IMAPJobHandler.get_spin_files_inputs(
+            map_job, None, MAP_WINDOW_START, MAP_WINDOW_END
+        )
+
+
+def test_open_map_window_with_interior_gap_skips(mock_db_session, map_job):
+    """A gap before the end of delivered spin still skips an open map window."""
+    for name, start, end in [
+        ("imap_2026_001_2026_002_01.spin.csv", -31, -20),
+        ("imap_2026_003_2026_004_01.spin.csv", -18, -5),
+    ]:
+        insert_spin_file(
+            mock_db_session,
+            name,
+            NOW + datetime.timedelta(days=start),
+            NOW + datetime.timedelta(days=end),
+            ingestion_date=NOW - datetime.timedelta(days=4),
+        )
+
+    with pytest.raises(MissingDependenciesError):
+        _spin_inputs(map_job, MAP_WINDOW_START, MAP_WINDOW_END)
 
 
 def test_sensor_triggers_on_new_spin_rows_only(
