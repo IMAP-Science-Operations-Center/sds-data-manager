@@ -520,3 +520,45 @@ def test_spacecraft_l1a_sensor_migrates_legacy_list_cursor(
 
     # No new partitions and no new attitude_history data -> no RunRequests.
     assert run_requests == []
+
+
+def test_spacecraft_l1a_skips_due_to_new_expected_parition(
+    mock_db_session, insert_test_spice_files
+):
+    context = build_asset_context(
+        partition_key="repoint2_2026-01-02T00:00:00_to_2026-01-02T23:59:59",
+    )
+
+    # Find the spacecraft_l1a_pointingattitude_processing_job and call it.
+    spacecraft_l1a_job = next(
+        (
+            job
+            for job in job_handlers
+            if job.dagster_job_name == "spacecraft_l1a_pointingattitude_processing_job"
+        ),
+        None,
+    )
+    assert spacecraft_l1a_job is not None, (
+        "spacecraft_l1a_pointingattitude_processing_job was not found in job_handlers"
+    )
+
+    mock_db_session.add(
+        models.RepointFiles(
+            file_path="imap_2045_001_01.repoint",
+            end_date=datetime.datetime(2045, 1, 1),
+            version="01",
+            ingestion_date=datetime.datetime(2000, 1, 1),
+            released=False,
+        )
+    )
+    _insert_spice_file(
+        mock_db_session, "imap_2026_001_2026_100_001.ah.bc", [[1, 10000000000000]]
+    )
+    _insert_spice_file(mock_db_session, "imap_120.tf", [[1, 10000000000000]])
+    _insert_spice_file(mock_db_session, "imap_science_120.tf", [[1, 10000000000000]])
+
+    # Run the asset and verify we get to the end, showing a batch job was submitted
+    list(spacecraft_l1a_job.run_job(context, 1, 1))
+
+    # Show that a Batch job was skipped
+    assert len(mock_db_session.query(models.ProcessingJob).all()) == 0
