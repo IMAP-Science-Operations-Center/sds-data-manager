@@ -12,6 +12,7 @@ This test sets up the environment so that:
 # poetry run pytest tests/orchestration/test_spacecraft.py -s
 import datetime
 import json
+from unittest import mock
 
 import imap_data_access
 import pytest
@@ -152,8 +153,9 @@ def test_spacecraft_l1a_no_spice(mock_db_session, ephemeral_instance):
 def test_spacecraft_l1a_submits(
     mock_db_session, ephemeral_instance, insert_test_spice_files
 ):
+    partition = "pointingattitude_2026-06-21T10:03:10_to_2026-09-19T10:00:06"
     context = build_asset_context(
-        partition_key="repoint2_2026-01-02T00:00:00_to_2026-01-02T23:59:59",
+        partition_key=partition,
         instance=ephemeral_instance,
     )
 
@@ -184,9 +186,12 @@ def test_spacecraft_l1a_submits(
     )
     _insert_spice_file(mock_db_session, "imap_120.tf", [[1, 10000000000000]])
     _insert_spice_file(mock_db_session, "imap_science_120.tf", [[1, 10000000000000]])
-
-    # Run the asset and verify we get to the end, showing a batch job was submitted
-    list(spacecraft_l1a_job.run_job(context, 1, 1))
+    with mock.patch(
+        "sds_data_manager.orchestration.custom_behavior.spacecraft.calculate_pointing_attitude_partitions",
+        return_value=[partition],
+    ):
+        # Run the asset and verify we get to the end, showing a batch job was submitted
+        list(spacecraft_l1a_job.run_job(context, 1, 1))
 
     # Show that a Batch job was submitted
     assert len(mock_db_session.query(models.ProcessingJob).all()) == 1
@@ -522,11 +527,21 @@ def test_spacecraft_l1a_sensor_migrates_legacy_list_cursor(
     assert run_requests == []
 
 
-def test_spacecraft_l1a_skips_due_to_new_expected_parition(
-    mock_db_session, insert_test_spice_files
+@pytest.mark.parametrize(
+    ("expected_partitions", "message"),
+    [
+        (
+            ["pointingattitude_2026-04-21T10:03:10_to_2026-09-1T10:00:06"],
+            "Job is using an outdated partition key",
+        ),
+        ([], "No attitude history coverage found"),
+    ],
+)
+def test_spacecraft_l1a_skips_due_to_new_expected_partition(
+    mock_db_session, insert_test_spice_files, expected_partitions, message
 ):
     context = build_asset_context(
-        partition_key="repoint2_2026-01-02T00:00:00_to_2026-01-02T23:59:59",
+        partition_key="pointingattitude_2026-06-21T10:03:10_to_2026-09-19T10:00:06",
     )
 
     # Find the spacecraft_l1a_pointingattitude_processing_job and call it.
@@ -541,24 +556,16 @@ def test_spacecraft_l1a_skips_due_to_new_expected_parition(
     assert spacecraft_l1a_job is not None, (
         "spacecraft_l1a_pointingattitude_processing_job was not found in job_handlers"
     )
-
-    mock_db_session.add(
-        models.RepointFiles(
-            file_path="imap_2045_001_01.repoint",
-            end_date=datetime.datetime(2045, 1, 1),
-            version="01",
-            ingestion_date=datetime.datetime(2000, 1, 1),
-            released=False,
-        )
-    )
-    _insert_spice_file(
-        mock_db_session, "imap_2026_001_2026_100_001.ah.bc", [[1, 10000000000000]]
-    )
-    _insert_spice_file(mock_db_session, "imap_120.tf", [[1, 10000000000000]])
-    _insert_spice_file(mock_db_session, "imap_science_120.tf", [[1, 10000000000000]])
-
-    # Run the asset and verify we get to the end, showing a batch job was submitted
-    list(spacecraft_l1a_job.run_job(context, 1, 1))
+    # Patch the function that calculates the expected partitions to return a different
+    # partition than the one in the context, simulating a situation where the partition
+    # key is outdated or there is no coverage.
+    with mock.patch(
+        "sds_data_manager.orchestration.custom_behavior.spacecraft.calculate_pointing_attitude_partitions",
+        return_value=expected_partitions,
+    ):
+        # Run the asset and verify we get to the end, showing a batch job was submitted
+        asset = next(list(spacecraft_l1a_job.run_job(context, 1, 1)))
 
     # Show that a Batch job was skipped
+    assert message in str(asset.metadata["status"])
     assert len(mock_db_session.query(models.ProcessingJob).all()) == 0

@@ -311,20 +311,27 @@ class SpacecraftPointingAttitudeJob(imap_job.IMAPJobHandler):
         Skipping that run is safe because the kickoff sensor will request a new
         run when the updated partition is created.
         """
-        desired_partitions = calculate_pointing_attitude_partitions(context)
-        if context.partition_key not in desired_partitions:
-            context.log.info("Skipping job:")
+        expected_partitions = calculate_pointing_attitude_partitions(context)
+        if context.partition_key not in expected_partitions:
+            if not expected_partitions:
+                message = "No attitude history coverage found."
+            else:
+                message = (
+                    f"Skipped - Job is using an outdated partition key "
+                    f"{context.partition_key}. Please see "
+                    f"add_pointing_attitude_partitions sensor. The next tick is "
+                    f"expected to remove this partition key and add a new one "
+                    f"with the updated attitude_history coverage. A new job will "
+                    f"be triggered with THe updated key."
+                )
+
+            context.log.info(f"Skipping job: {message}")
             for output in self.job_config.outputs:
                 yield AssetObservation(
                     asset_key=output.to_dagster_asset(),
                     partition=context.partition_key,
                     metadata={
-                        "status": f"Skipped - Job is using an outdated partition key "
-                        f"{context.partition_key}. Please see "
-                        f"add_pointing_attitude_partitions sensor. The next tick is "
-                        f"expected to remove this partition key and add a new one "
-                        f"with the updated attitude_history coverage. A new job will "
-                        f"be triggered with THe updated key.",
+                        "status": message,
                     },
                 )
             return
