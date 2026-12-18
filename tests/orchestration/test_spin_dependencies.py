@@ -216,8 +216,10 @@ def test_lower_version_covering_the_rest_of_a_repoint_is_used(mock_db_session, j
 
 
 NOW = datetime.datetime.now(UTC)
-MAP_WINDOW_START = NOW - datetime.timedelta(days=30)
-MAP_WINDOW_END = NOW + datetime.timedelta(days=10)
+OPEN_WINDOW_START = NOW - datetime.timedelta(days=30)
+OPEN_WINDOW_END = NOW + datetime.timedelta(days=10)
+CLOSED_WINDOW_START = NOW - datetime.timedelta(days=60)
+CLOSED_WINDOW_END = NOW - datetime.timedelta(days=20)
 
 
 @pytest.fixture
@@ -239,18 +241,18 @@ def test_open_map_window_runs_on_spin_delivered_so_far(mock_db_session, map_job)
     insert_spin_file(
         mock_db_session,
         "imap_2026_001_2026_002_01.spin.csv",
-        MAP_WINDOW_START - datetime.timedelta(days=1),
+        OPEN_WINDOW_START - datetime.timedelta(days=1),
         NOW - datetime.timedelta(days=5),
         ingestion_date=NOW - datetime.timedelta(days=4),
     )
 
-    assert _spin_inputs(map_job, MAP_WINDOW_START, MAP_WINDOW_END) == [
+    assert _spin_inputs(map_job, OPEN_WINDOW_START, OPEN_WINDOW_END) == [
         "imap_2026_001_2026_002_01.spin.csv"
     ]
     # Without the MapJob override, the undelivered tail skips the job
     with pytest.raises(MissingDependenciesError):
         IMAPJobHandler.get_spin_files_inputs(
-            map_job, None, MAP_WINDOW_START, MAP_WINDOW_END
+            map_job, None, OPEN_WINDOW_START, OPEN_WINDOW_END
         )
 
 
@@ -269,7 +271,36 @@ def test_open_map_window_with_interior_gap_skips(mock_db_session, map_job):
         )
 
     with pytest.raises(MissingDependenciesError):
-        _spin_inputs(map_job, MAP_WINDOW_START, MAP_WINDOW_END)
+        _spin_inputs(map_job, OPEN_WINDOW_START, OPEN_WINDOW_END)
+
+
+def test_closed_map_window_runs_on_full_spin(mock_db_session, map_job):
+    """Spin covering a closed map window is returned."""
+    insert_spin_file(
+        mock_db_session,
+        "imap_2026_001_2026_002_01.spin.csv",
+        CLOSED_WINDOW_START - datetime.timedelta(days=1),
+        CLOSED_WINDOW_END + datetime.timedelta(days=1),
+        ingestion_date=NOW - datetime.timedelta(days=4),
+    )
+
+    assert _spin_inputs(map_job, CLOSED_WINDOW_START, CLOSED_WINDOW_END) == [
+        "imap_2026_001_2026_002_01.spin.csv"
+    ]
+
+
+def test_closed_map_window_with_tail_gap_skips(mock_db_session, map_job):
+    """Spin ending before the end of a closed map window skips the job."""
+    insert_spin_file(
+        mock_db_session,
+        "imap_2026_001_2026_002_01.spin.csv",
+        CLOSED_WINDOW_START - datetime.timedelta(days=1),
+        CLOSED_WINDOW_END - datetime.timedelta(days=1),
+        ingestion_date=NOW - datetime.timedelta(days=4),
+    )
+
+    with pytest.raises(MissingDependenciesError):
+        _spin_inputs(map_job, CLOSED_WINDOW_START, CLOSED_WINDOW_END)
 
 
 def test_sensor_triggers_on_new_spin_rows_only(
