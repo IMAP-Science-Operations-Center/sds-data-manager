@@ -345,24 +345,13 @@ def _pointing_attitude_partition_key(first_pointing, last_pointing):
     return f"pointingattitude_{start_str}_to_{end_str}"
 
 
-@sensor(minimum_interval_seconds=600)
-def add_pointing_attitude_partitions(context: SensorEvaluationContext):
-    """Keep the pointing attitude partitions in sync with the current ah kernels.
-
-    The desired set of partitions is rebuilt from scratch every tick from the
-    attitude_history coverage currently in effect (see
-    _get_effective_ah_coverage), then reconciled against the existing
-    partitions: missing partitions are added and any partition that is no
-    longer desired is deleted. This handles the normal growing-append case
-    (same start, later end), the retroactive combined-file case (one large
-    file replacing many small early-mission files), and reprocessed
-    deliveries whose coverage boundaries don't match the kernels they replace.
-    """
+def calculate_pointing_attitude_partitions(context):
+    """Calculate partitions based on current attitude_history coverage."""
+    desired_partitions = []
     effective_coverage = _get_effective_ah_coverage()
     if not effective_coverage:
-        return SensorResult()
+        return desired_partitions
 
-    desired_partitions = []
     # A stretch too short to fully cover any pointing would otherwise lose
     # the pointing it partially covers: the previous partition stops before
     # that pointing and the next one starts after it. Carry such a stretch
@@ -412,6 +401,24 @@ def add_pointing_attitude_partitions(context: SensorEvaluationContext):
                 desired_partitions[-1] = _pointing_attitude_partition_key(
                     first_overlapping, last_covered
                 )
+
+    return desired_partitions
+
+
+@sensor(minimum_interval_seconds=600)
+def add_pointing_attitude_partitions(context: SensorEvaluationContext):
+    """Keep the pointing attitude partitions in sync with the current ah kernels.
+
+    The desired set of partitions is rebuilt from scratch every tick from the
+    attitude_history coverage currently in effect (see
+    _get_effective_ah_coverage), then reconciled against the existing
+    partitions: missing partitions are added and any partition that is no
+    longer desired is deleted. This handles the normal growing-append case
+    (same start, later end), the retroactive combined-file case (one large
+    file replacing many small early-mission files), and reprocessed
+    deliveries whose coverage boundaries don't match the kernels they replace.
+    """
+    desired_partitions = calculate_pointing_attitude_partitions(context)
 
     # Never wipe out every partition because nothing was resolvable this tick.
     if not desired_partitions:
