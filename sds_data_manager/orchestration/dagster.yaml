@@ -61,7 +61,7 @@ code_servers:
 run_monitoring:
   enabled: true
   # Kills hung/dead runs. Keep above BATCH_JOB_TIMEOUT_SECONDS (imap_job.py),
-  # which fails runs cleanly and updates the DB; this one does not and
+  # which fails runs cleanly and updates the DB. This one does not and
   # is a backup.
   max_runtime_seconds: 54600 # 15 hours, 10 minutes
   start_timeout_seconds: 600
