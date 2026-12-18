@@ -85,8 +85,9 @@ def test_spacecraft_l1a_no_repoint(
     mock_db_session, ephemeral_instance, insert_test_spice_files
 ):
     # Use a built-in dagster function for testing
+    partition = "repoint2_2026-01-02T00:00:00_to_2026-01-02T23:59:59"
     context = build_asset_context(
-        partition_key="repoint2_2026-01-02T00:00:00_to_2026-01-02T23:59:59",
+        partition_key=partition,
         instance=ephemeral_instance,
     )
 
@@ -111,8 +112,12 @@ def test_spacecraft_l1a_no_repoint(
     _insert_spice_file(mock_db_session, "imap_science_120.tf", [[1, 10000000000000]])
 
     # Run the asset and verify an error is thrown about missing the repoint file.
-    with pytest.raises(ValueError, match="Repoint"):
-        list(spacecraft_l1a_job.run_job(context, 1, 1))
+    with mock.patch(
+        "sds_data_manager.orchestration.custom_behavior.spacecraft.calculate_pointing_attitude_partitions",
+        return_value=[partition],
+    ):
+        with pytest.raises(ValueError, match="Repoint"):
+            list(spacecraft_l1a_job.run_job(context, 1, 1))
 
 
 def test_spacecraft_l1a_no_spice(mock_db_session, ephemeral_instance):
@@ -564,7 +569,7 @@ def test_spacecraft_l1a_skips_due_to_new_expected_partition(
         return_value=expected_partitions,
     ):
         # Run the asset and verify we get to the end, showing a batch job was submitted
-        asset = next(list(spacecraft_l1a_job.run_job(context, 1, 1)))
+        asset = next(spacecraft_l1a_job.run_job(context, 1, 1))
 
     # Show that a Batch job was skipped
     assert message in str(asset.metadata["status"])
