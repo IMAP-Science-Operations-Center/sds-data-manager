@@ -228,6 +228,18 @@ class IalirtProcessing(Construct):
             execution_role=execution_role,
         )
 
+        # SSH key for rsync to the MOC dropbox; the secret only exists in prod.
+        container_secrets = {}
+        if self.account_name == "prod":
+            rsync_key = secretsmanager.Secret.from_secret_name_v2(
+                self,
+                "MocRsyncKey",
+                secret_name="ialirt-moc-rsync-key",  # noqa: S106
+            )
+            container_secrets["RSYNC_SSH_KEY"] = ecs.Secret.from_secrets_manager(
+                rsync_key
+            )
+
         # Adds a container to the ECS task definition
         # Logging is configured to use AWS CloudWatch Logs.
         task_definition.add_container(
@@ -243,6 +255,7 @@ class IalirtProcessing(Construct):
             cpu=256,
             logging=ecs.LogDrivers.aws_logs(stream_prefix="Ialirt"),
             environment={"S3_BUCKET": self.s3_bucket_name},
+            secrets=container_secrets,
             # Ensure the ECS task is running in privileged mode,
             # which allows the container to use FUSE.
             privileged=True,
