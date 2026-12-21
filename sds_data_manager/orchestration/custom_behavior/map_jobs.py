@@ -75,9 +75,12 @@ class MapJob(imap_job.IMAPJobHandler):
             start_et = spice._seconds_since_j2000(target_start)
             end_et = spice._seconds_since_j2000(clipped_end)
             tail_start, tail_end = gaps[-1]
-            if tail_end >= end_et and tail_start > start_et:
+            # Stop 1 s short of the delivered spin: converting back to a
+            # datetime rounds to the microsecond and can land just past it,
+            # which the next query would report as a gap at the window edge.
+            if tail_end >= end_et and tail_start - start_et > 1:
                 clipped_end = target_start + datetime.timedelta(
-                    seconds=tail_start - start_et
+                    seconds=tail_start - start_et - 1
                 )
         logger.info(
             f"Open map window {target_start} to {target_end}: requiring spin "
