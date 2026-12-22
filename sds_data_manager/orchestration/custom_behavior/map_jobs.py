@@ -1,6 +1,7 @@
 """Override behavior for l2 and l3 map processing."""
 
 import datetime
+import logging
 
 from dagster import (
     RunRequest,
@@ -10,12 +11,17 @@ from dagster import (
 
 from sds_data_manager.orchestration import (
     imap_job,
+    spice,
 )
 from sds_data_manager.orchestration.job_handler_registry import JobBuilderRegistry
 from sds_data_manager.orchestration.maps_utils import (
     _CADENCE_TYPES,
     get_map_partition_names,
 )
+
+logger = logging.getLogger(__name__)
+logger.setLevel(logging.INFO)
+
 
 CADENCE_PATTERN = rf"{'|'.join([desc for desc in _CADENCE_TYPES])}"
 
@@ -43,6 +49,44 @@ class MapJob(imap_job.IMAPJobHandler):
         # drift. The weekday/hour guard in build_sensor is what actually
         # restricts kickoffs to only the allowed days.
         self.sensor_run_frequency = 1800
+
+    def get_spin_files_inputs(
+        self, session, target_start: datetime.datetime, target_end: datetime.datetime
+    ) -> list[str]:
+        """Return the spin files for a map window, clipped while it is still open.
+
+        A progressive (still open) map window ends in the future, and spin
+        files are only delivered some days after the fact.
+        While the window is open, require spin coverage only from the window
+        start up to where the delivered spin ends (at most now). Any gap before
+        that still skips the job. A closed window must be fully covered.
+        """
+        now = datetime.datetime.now(datetime.timezone.utc)
+        if not self.job_config.spin_input.required or target_end <= now:
+            return super().get_spin_files_inputs(session, target_start, target_end)
+
+        clipped_end = now
+        _, gaps = spice.get_upstream_dependency_inputs_spin(
+            target_start, clipped_end, require_coverage=True
+        )
+        if gaps:
+            # Gaps come back sorted, in seconds past J2000. Only a gap running
+            # up to the clipped end is the not-yet-delivered tail.
+            start_et = spice._seconds_since_j2000(target_start)
+            end_et = spice._seconds_since_j2000(clipped_end)
+            tail_start, tail_end = gaps[-1]
+            # Stop 1 s short of the delivered spin: converting back to a
+            # datetime rounds to the microsecond and can land just past it,
+            # which the next query would report as a gap at the window edge.
+            if tail_end >= end_et and tail_start - start_et > 1:
+                clipped_end = target_start + datetime.timedelta(
+                    seconds=tail_start - start_et - 1
+                )
+        logger.info(
+            f"Open map window {target_start} to {target_end}: requiring spin "
+            f"coverage only up to {clipped_end}"
+        )
+        return super().get_spin_files_inputs(session, target_start, clipped_end)
 
     def build_sensor(self):
         """Return a Dagster sensor monitoring for new cadence partitions.
