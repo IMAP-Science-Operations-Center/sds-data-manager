@@ -158,6 +158,7 @@ def test_spacecraft_l1a_no_spice(mock_db_session, ephemeral_instance):
         yielded_files = list(spacecraft_l1a_job.run_job(context, 1, 1))
     assert len(mock_db_session.query(models.ProcessingJob).all()) == 0
     assert isinstance(yielded_files[0], AssetObservation)
+    assert "Missing Dependencies" in str(yielded_files[0].metadata["status"])
 
 
 def test_spacecraft_l1a_submits(
