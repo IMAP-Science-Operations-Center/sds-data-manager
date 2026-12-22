@@ -106,6 +106,18 @@ Schema changes are managed with Alembic; migrations live in `alembic/versions/` 
 
 Tests under `tests/orchestration/` run against a real `postgres:15-alpine` container via `testcontainers` (so Docker is required). Most unit tests use in-memory SQLite (`tests/conftest.py`) with `moto` mocks for AWS, while `tests/integration/` targets live development AWS resources and is marked `network`.
 
+### File coverage
+
+`science_files`, `quicklook_files` and `ancillary_files` have columns for the time span each file nominally covers, `nominal_coverage_start` and `nominal_coverage_end` (migration `6d2d14fb0603`):
+
+- **Half-open and in UTC:** a file covers `[nominal_coverage_start, nominal_coverage_end)`.
+- **Nominal, not measured:** it's the file's processing window (a UTC day, a pointing, an IDEX 10-day window or an ENA map window), worked out from the file name. It isn't read from the data, and it isn't part of the file's identity: `start_date` still is.
+- **NULL means different things.** On science and quicklook rows, NULL means "not worked out yet". On an ancillary row, a NULL `nominal_coverage_end` with a `nominal_coverage_start` means the file states no end date, and that's permanent. A bounded ancillary file's `nominal_coverage_end` is the midnight after its inclusive `end_date`; the column isn't called `end_date` because ancillary files already use that name.
+- **Not filled in yet:** nothing writes these columns yet, so every row has NULL coverage. The indexers will fill them in, and a script will backfill existing rows, in a later change.
+- **Deploying:** run the migration (`alembic upgrade head`) before deploying code with these columns. The models select every column, so the new code fails against a database without them, while the old code ignores the extra columns.
+
+Each of these rows also has `dependency_file` and `dependency_hash`: the dependency file, and its hash, of the job that made the file. They're NULL for files no job made, and stay NULL until the batch jobs pass them through the upload.
+
 **Relevant Files/Directories:**
 - `sds_data_manager/lambda_code/SDSCode/database/models.py`
 - `sds_data_manager/constructs/database_construct.py`
