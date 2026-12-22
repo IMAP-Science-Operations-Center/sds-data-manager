@@ -122,8 +122,9 @@ def test_spacecraft_l1a_no_repoint(
 
 def test_spacecraft_l1a_no_spice(mock_db_session, ephemeral_instance):
     # Use a built-in dagster function for testing
+    partition = "repoint2_2026-01-02T00:00:00_to_2026-01-02T23:59:59"
     context = build_asset_context(
-        partition_key="repoint2_2026-01-02T00:00:00_to_2026-01-02T23:59:59",
+        partition_key=partition,
         instance=ephemeral_instance,
     )
 
@@ -149,8 +150,12 @@ def test_spacecraft_l1a_no_spice(mock_db_session, ephemeral_instance):
         )
     )
 
-    # Verify that we have only returned an asset observation
-    yielded_files = list(spacecraft_l1a_job.run_job(context, 1, 1))
+    with mock.patch(
+        "sds_data_manager.orchestration.custom_behavior.spacecraft.calculate_pointing_attitude_partitions",
+        return_value=[partition],
+    ):
+        # Verify that we have only returned an asset observation
+        yielded_files = list(spacecraft_l1a_job.run_job(context, 1, 1))
     assert len(mock_db_session.query(models.ProcessingJob).all()) == 0
     assert isinstance(yielded_files[0], AssetObservation)
 

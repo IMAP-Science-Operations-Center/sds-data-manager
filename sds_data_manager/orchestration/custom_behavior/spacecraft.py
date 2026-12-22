@@ -322,7 +322,7 @@ class SpacecraftPointingAttitudeJob(imap_job.IMAPJobHandler):
                     f"add_pointing_attitude_partitions sensor. The next tick is "
                     f"expected to remove this partition key and add a new one "
                     f"with the updated attitude_history coverage. A new job will "
-                    f"be triggered with THe updated key."
+                    f"be triggered with the updated key."
                 )
 
             context.log.info(f"Skipping job: {message}")
