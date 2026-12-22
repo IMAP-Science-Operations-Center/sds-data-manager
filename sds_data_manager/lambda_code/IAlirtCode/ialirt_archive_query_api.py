@@ -12,6 +12,9 @@ import botocore
 logger = logging.getLogger(__name__)
 logger.setLevel(logging.INFO)
 
+# S3 folder for each kind of archive CDF.
+SOURCE_PREFIXES = {"realtime": "archive/", "recorded": "recorded_archive/"}
+
 
 def lambda_handler(event, context):  # noqa: PLR0912
     """Entry point to the archive query API lambda.
@@ -28,8 +31,10 @@ def lambda_handler(event, context):  # noqa: PLR0912
 
     Notes
     -----
-    Based on filename imap_ialirt_l1_realtime_<yyyymmdd>_v001.cdf.
-    All parameters are optional. Defaults to listing all version 1 files.
+    Based on filename imap_ialirt_l1_<source>_<yyyymmdd>_v001.cdf, where
+    source is "realtime" (default) or "recorded" (SSR).
+    All parameters are optional. Defaults to listing all version 1 realtime
+    files.
 
     Example
     -------
@@ -50,6 +55,14 @@ def lambda_handler(event, context):  # noqa: PLR0912
             "version": "1"
         }
     }
+
+    Or listing the recorded (SSR) files:
+    {
+        "queryStringParameters": {
+            "source": "recorded",
+            "year": "2024"
+        }
+    }
     """
     logger.info(f"Event: {event}")
     logger.info(f"Context: {context}")
@@ -62,6 +75,16 @@ def lambda_handler(event, context):  # noqa: PLR0912
     day = query_params.get("day")
     version = query_params.get("version", "1")
     since = query_params.get("since")
+    source = query_params.get("source", "realtime")
+
+    if source not in SOURCE_PREFIXES:
+        return {
+            "statusCode": 400,
+            "headers": {"Content-Type": "application/json"},
+            "body": json.dumps(
+                {"error": "Invalid source. Must be 'realtime' or 'recorded'."}
+            ),
+        }
 
     if since and (year or month or day):
         return {
@@ -118,7 +141,7 @@ def lambda_handler(event, context):  # noqa: PLR0912
         if day:
             date_prefix += day.zfill(2)
 
-    prefix = f"archive/imap_ialirt_l1_realtime_{date_prefix}"
+    prefix = f"{SOURCE_PREFIXES[source]}imap_ialirt_l1_{source}_{date_prefix}"
 
     bucket = os.getenv("S3_BUCKET")
     region = os.getenv("REGION")
@@ -138,7 +161,7 @@ def lambda_handler(event, context):  # noqa: PLR0912
             if version_str not in filename:
                 continue
             if since_date is not None:
-                file_date_str = filename.split("_realtime_")[1][:8]
+                file_date_str = filename.split(f"_{source}_")[1][:8]
                 file_date = datetime.strptime(file_date_str, "%Y%m%d").date()
                 if file_date < since_date:
                     continue
