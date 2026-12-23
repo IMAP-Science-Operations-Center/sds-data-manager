@@ -391,6 +391,31 @@ class SdsApiManager(Construct):
             )
         release_api_lambda.add_to_role_policy(s3_read_policy)
 
+        # API to look up one pointing in the pointing table by its repoint number
+        pointing_table_api_lambda = lambda_.Function(
+            self,
+            id="PointingTableAPILambda",
+            function_name="pointing-table-api-handler",
+            code=code,
+            handler="SDSCode.api_lambdas.pointing_table_api.lambda_handler",
+            runtime=lambda_.Runtime.PYTHON_3_12,
+            timeout=cdk.Duration.minutes(1),
+            memory_size=1000,
+            allow_public_subnet=True,
+            vpc=vpc,
+            security_groups=[rds_security_group],
+            environment={
+                "SECRET_NAME": db_secret_name,
+            },
+            layers=layers,
+        )
+        for prefix in auth_route_prefixes:
+            api.add_route(
+                route=f"{prefix}/pointing-table",
+                http_method="GET",
+                lambda_function=pointing_table_api_lambda,
+            )
+
         rds_secret = secrets.Secret.from_secret_name_v2(
             self, "rds_secret", db_secret_name
         )
@@ -402,6 +427,7 @@ class SdsApiManager(Construct):
         rds_secret.grant_read(grantee=upload_api_lambda)
         rds_secret.grant_read(grantee=batch_job_query_api_lambda)
         rds_secret.grant_read(grantee=release_api_lambda)
+        rds_secret.grant_read(grantee=pointing_table_api_lambda)
 
         for prefix in auth_route_prefixes:
             # Add spin table route
